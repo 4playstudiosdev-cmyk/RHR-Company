@@ -543,19 +543,19 @@ const updateLedgerEntry = async (req, res) => {
     if (!await canAccessLedger(req.user, customerId))
       return error(res, 'Access denied', 403);
 
-    await pgrestPatch('ledger_entries', { id: `eq.${entryId}` }, { created_at: `${entry_date}T12:00:00.000Z` });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entry_date)) return error(res, 'entry_date must be YYYY-MM-DD', 400);
 
-    // Re-fetch all and recalculate running balances
-    const allLed = await pgrestGetRaw(
-      `ledger_entries?select=id,amount,entry_type,reference_type&customer_id=eq.${customerId}&order=created_at.asc&limit=5000`
-    ).catch(() => []);
-    let bal = 0;
-    for (const le of (allLed || [])) {
-      bal = le.entry_type === 'debit' ? bal + Number(le.amount) : bal - Number(le.amount);
-      await pgrestPatch('ledger_entries', { id: `eq.${le.id}` }, { running_balance: bal });
-    }
+    // One entry = one date everywhere: a payment moves in Salesman Recovery, Daily
+    // Report, bank, vendor ledger and expense too; an order moves its order date.
+    const { moveCustomerLedgerEntry } = require('../services/entryDates.service');
+    const result = await moveCustomerLedgerEntry(customerId, entryId, entry_date);
+    require('../services/activity.service').logActivity({
+      action: 'entry_date', user: req.user, customerId,
+      summary: `Ledger entry date changed to ${entry_date} (${result.kind === 'recovery' ? 'payment — moved everywhere' : result.kind === 'order' ? 'order — order date moved too' : 'this line'})`,
+      details: { entry_id: entryId, to: entry_date, ...result },
+    });
 
-    return success(res, { updated: true }, 'Entry date updated');
+    return success(res, { updated: true, ...result }, 'Entry date updated everywhere');
   } catch (err) { return error(res, err.message); }
 };
 

@@ -300,7 +300,7 @@ const updateSupplierLedgerEntry = async (req, res) => {
 
     const patch = {};
     if (amountChanged && !pendingRequest) patch.amount = Number(amount);
-    if (entry_date) patch.created_at = `${entry_date}T12:00:00.000Z`;
+    // (the date is moved below, everywhere — not just on this line)
 
     if (Object.keys(patch).length) {
       await pgrestPatch('supplier_ledger_entries', { id: `eq.${entryId}` }, patch);
@@ -325,10 +325,25 @@ const updateSupplierLedgerEntry = async (req, res) => {
       await recalcRunningBalances(allEntries || []);
     }
 
-    if (pendingRequest) {
-      return success(res, { pending: true, request_id: pendingRequest.id }, 'Amount change sent for approval');
+    // Date change = one entry, one date everywhere: this vendor line, its expense
+    // (bank / Direct Transfer / Cash in Hand, Daily Report) and — for a vendor
+    // transfer — the salesman recovery and the customer ledger.
+    let moved = null;
+    if (entry_date && /^\d{4}-\d{2}-\d{2}$/.test(entry_date) && String(entry.created_at || '').slice(0, 10) !== entry_date) {
+      const { moveSupplierLedgerEntry } = require('../services/entryDates.service');
+      const current = { ...entry, amount: patch.amount != null ? patch.amount : entry.amount };
+      moved = await moveSupplierLedgerEntry(supplier, current, entry_date);
+      require('../services/activity.service').logActivity({
+        action: 'entry_date', user: req.user, companyId: supplier.company_id, customerId: null,
+        summary: `${supplier.name} vendor entry PKR ${Number(current.amount).toLocaleString('en-US')} date changed: ${String(entry.created_at).slice(0, 10)} → ${entry_date}`,
+        details: { supplier_id: supplierId, entry_id: entryId, from: String(entry.created_at).slice(0, 10), to: entry_date, ...moved },
+      });
     }
-    return success(res, { updated: true }, 'Ledger entry updated');
+
+    if (pendingRequest) {
+      return success(res, { pending: true, request_id: pendingRequest.id, moved }, 'Amount change sent for approval');
+    }
+    return success(res, { updated: true, moved }, 'Ledger entry updated');
   } catch (err) { return error(res, err.message); }
 };
 

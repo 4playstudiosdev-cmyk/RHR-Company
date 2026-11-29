@@ -1776,67 +1776,22 @@ router.patch('/:id/date', authenticate, isAdmin, async (req, res) => {
     if (!new_date || !/^\d{4}-\d{2}-\d{2}$/.test(new_date))
       return error(res, 'new_date is required (YYYY-MM-DD)', 400);
 
-    // Fetch the recovery
-    const rows = await pgrestGet('salesman_recoveries', {
-      select: 'id,company_id,amount,recovery_date,payment_type,customer_id,vendor_id,salesman_id,approved_at,created_at',
-      ...scopeFilter(req),
-      limit: '1',
-    });
-    const rec = rows?.[0];
-    if (!rec) return error(res, 'Recovery not found or access denied', 404);
+    // access check (branch admin: own branch only)
+    const rows = await pgrestGet('salesman_recoveries', { select: 'id', ...scopeFilter(req), limit: '1' });
+    if (!rows?.[0]) return error(res, 'Recovery not found or access denied', 404);
 
-    const oldDate = (rec.recovery_date || '').split('T')[0];
-    const newTs = `${new_date}T00:00:00.000Z`;
-    const { pgrestGetRaw } = require('../utils/directQuery');
-
-    // 1. Update recovery_date on the main record
-    await pgrestPatch('salesman_recoveries', { id: `eq.${id}` }, { recovery_date: new_date });
-
-    // 2. The customer ledger line moves with it. Linked by reference_id on newer
-    //    lines; older ones (before the link existed) are found by customer +
-    //    amount + credit, dated on the old recovery date or at the approval
-    //    moment — then linked, so the next change finds it directly.
-    let ledgerMoved = 0;
-    if (rec.customer_id) {
-      let led = await pgrestGetRaw(`ledger_entries?select=id&customer_id=eq.${rec.customer_id}&reference_id=eq.${id}&limit=5`).catch(() => []);
-      if (!led?.length) {
-        const cands = await pgrestGetRaw(
-          `ledger_entries?select=id,created_at&customer_id=eq.${rec.customer_id}&entry_type=eq.credit&amount=eq.${Number(rec.amount)}&reference_type=eq.recovery&reference_id=is.null&order=created_at.asc`
-        ).catch(() => []);
-        const near = (t, ref) => ref && Math.abs(new Date(t) - new Date(ref)) <= 10 * 60 * 1000;
-        const pick = (cands || []).find((c) => near(c.created_at, rec.approved_at))
-          || (cands || []).find((c) => String(c.created_at).slice(0, 10) === oldDate)
-          || ((cands || []).length === 1 ? cands[0] : null);
-        led = pick ? [pick] : [];
-      }
-      for (const le of (led || [])) {
-        await pgrestPatch('ledger_entries', { id: `eq.${le.id}` }, { created_at: newTs, reference_id: id });
-        ledgerMoved++;
-      }
-      if (ledgerMoved) { try { await recalcCustomerLedger(rec.customer_id); } catch (_) {} }
+    // One entry = one date everywhere: Salesman Recovery, customer ledger, Daily
+    // Report, bank (incl. Direct Transfer / Cash in Hand), vendor ledger, expense.
+    const { moveRecoveryDate } = require('../services/entryDates.service');
+    const { rec, oldDate, moved } = await moveRecoveryDate(id, new_date);
+    if (oldDate !== new_date) {
+      require('../services/activity.service').logActivity({
+        action: 'entry_date', user: req.user, companyId: rec.company_id, customerId: rec.customer_id,
+        summary: `Payment PKR ${Number(rec.amount).toLocaleString('en-US')} (${rec.payment_type}) date changed: ${oldDate} → ${new_date}`,
+        details: { recovery_id: id, from: oldDate, to: new_date, moved },
+      });
     }
-
-    // 3. Vendor transfer: its expense and vendor-ledger line move too — the SAME
-    //    supplier, amount and day only (never another vendor's line).
-    if (rec.payment_type === 'vendor_transfer') {
-      const links = require('../services/vendorPaymentLinks.service');
-      try {
-        const exp = await links.findVendorExpense({ companyId: rec.company_id, supplierId: rec.vendor_id, amount: rec.amount, date: oldDate, salesmanId: rec.salesman_id });
-        if (exp) await pgrestPatch('expenses', { id: `eq.${exp.id}` }, { expense_date: new_date });
-      } catch (_) {}
-      try {
-        const line = await links.findSupplierCredit({ supplierId: rec.vendor_id, amount: rec.amount, date: oldDate, preferType: 'vendor_transfer' });
-        if (line) {
-          await pgrestPatch('supplier_ledger_entries', { id: `eq.${line.id}` }, { created_at: newTs });
-          try { await recalcSupplierLedger(line.supplier_id); } catch (_) {}
-        }
-      } catch (_) {}
-    }
-
-    if (rec.customer_id && !ledgerMoved) {
-      console.warn(`[recovery date] ${id}: no customer ledger line found to move (${oldDate} → ${new_date})`);
-    }
-    return success(res, { id, new_date }, 'Date updated successfully');
+    return success(res, { id, new_date, moved }, 'Date updated everywhere');
   } catch (err) { return error(res, err.message, err.status || 500); }
 });
 

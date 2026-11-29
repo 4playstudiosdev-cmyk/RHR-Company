@@ -11,6 +11,7 @@ const META = {
   cart_changes:  { icon: ShoppingCart, color: 'text-indigo-600 bg-indigo-50 border-indigo-200', label: 'Changes while making the order' },
   order_status:  { icon: Truck,        color: 'text-sky-700 bg-sky-50 border-sky-200',       label: 'Status changed' },
   order_date:    { icon: CalendarDays, color: 'text-amber-700 bg-amber-50 border-amber-200', label: 'Order date changed' },
+  entry_date:    { icon: CalendarDays, color: 'text-amber-700 bg-amber-50 border-amber-200', label: 'Entry date changed (everywhere)' },
   order_items:   { icon: PencilLine,   color: 'text-orange-700 bg-orange-50 border-orange-200', label: 'Order edited' },
   credit_limit:  { icon: CreditCard,   color: 'text-purple-700 bg-purple-50 border-purple-200', label: 'Credit limit changed' },
 };

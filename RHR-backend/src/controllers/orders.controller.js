@@ -510,7 +510,12 @@ const updateOrderDate = async (req, res) => {
     if (req.user.role !== 'super_admin') filter.company_id = `eq.${req.user.company_id}`;
 
     const prev = await pgrestGet('orders', { select: 'order_date,order_number,customer_id,company_id', ...filter }).then((r) => r?.[0]).catch(() => null);
-    const rows = await pgrestPatch('orders', filter, { order_date });
+    if (!prev) return error(res, 'Order not found or access denied', 404);
+    // One entry = one date everywhere: order date (Daily Report sales) + the
+    // order's customer ledger line(s).
+    const { moveOrderDate } = require('../services/entryDates.service');
+    await moveOrderDate(req.params.id, order_date, req.user.role !== 'super_admin' ? { company_id: `eq.${req.user.company_id}` } : {});
+    const rows = await pgrestGet('orders', { select: '*', id: `eq.${req.params.id}` });
     if (!rows?.[0]) return error(res, 'Order not found or access denied', 404);
     if (prev && prev.order_date !== order_date) {
       logActivity({
