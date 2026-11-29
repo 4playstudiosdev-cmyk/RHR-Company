@@ -705,6 +705,8 @@ export default function Expenses() {
       columnStyles: { 5: { halign: 'right', fontStyle: 'bold' } },
       styles: { cellPadding: { top: 4, bottom: 4, left: 4, right: 4 } },
       foot: [['', '', '', '', 'TOTAL', `Rs ${totalExpenses.toLocaleString()}`]],
+
+      showFoot: 'lastPage', // Grand Total once, after the last row — not on every page
       footStyles: { fillColor: [27, 39, 58], textColor: [230, 126, 34], fontStyle: 'bold', fontSize: 10 }
     });
 

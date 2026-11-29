@@ -96,6 +96,7 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
         fmtPKR(e.amount), fmtPKR(e.running_balance),
       ]),
       foot: [['', '', '', '', 'Grand Total', fmtPKR(data.summary.total_expenses), '']],
+      showFoot: 'lastPage', // Grand Total once, after the last row — not on every page
       margin: { left: M, right: M },
       headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 8, fontStyle: 'bold' },
       bodyStyles: { fontSize: 7.5, textColor: [30, 30, 30] },
@@ -129,6 +130,7 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
       head: [['SNo', 'Salesman', 'Customers Collected From', 'Total Amount']],
       body: recRows.map((r, i) => [i + 1, r.salesman, r.customers, fmtPKR(r.amount)]),
       foot: [['', '', 'Grand Total', fmtPKR(data.summary.total_recovery)]],
+      showFoot: 'lastPage', // Grand Total once, after the last row — not on every page
       margin: { left: M, right: M },
       headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 8, fontStyle: 'bold' },
       bodyStyles: { fontSize: 7.5, textColor: [30, 30, 30] },
@@ -146,6 +148,7 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
       head: [['SNo', 'Customer', 'Salesman', 'Method', 'Amount', 'Outstanding']],
       body: data.recovery.map((r, i) => [i + 1, r.customer || '-', r.salesman || '-', recoveryMethodLabel(r), fmtPKR(r.amount), fmtOutstanding(r.outstanding)]),
       foot: [['', '', '', 'Grand Total', fmtPKR(data.summary.total_recovery), '']],
+      showFoot: 'lastPage', // Grand Total once, after the last row — not on every page
       margin: { left: M, right: M },
       headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 8, fontStyle: 'bold' },
       bodyStyles: { fontSize: 7.5, textColor: [30, 30, 30] },
@@ -175,6 +178,7 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
         fmtN(s.bags), s.kg ? fmtN(s.kg) : '—', fmtPKR(s.total_amount),
       ]),
       foot: [['', '', '', '', 'Grand Total', fmtN(data.summary.total_sale_bags), data.summary.total_sale_kg ? fmtN(data.summary.total_sale_kg) : '—', fmtPKR(data.summary.total_sales)]],
+      showFoot: 'lastPage', // Grand Total once, after the last row — not on every page
       margin: { left: M, right: M },
       headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 8, fontStyle: 'bold' },
       bodyStyles: { fontSize: 7.5, textColor: [30, 30, 30] },
@@ -204,6 +208,7 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
         p.total_kg ? fmtN(p.total_kg) : '—', fmtPKR(p.total_cost),
       ]),
       foot: [['', '', 'Grand Total', fmtN(data.summary.total_production_bags), data.summary.total_production_kg ? fmtN(data.summary.total_production_kg) : '—', '']],
+      showFoot: 'lastPage', // Grand Total once, after the last row — not on every page
       margin: { left: M, right: M },
       headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 8, fontStyle: 'bold' },
       bodyStyles: { fontSize: 7.5, textColor: [30, 30, 30] },
