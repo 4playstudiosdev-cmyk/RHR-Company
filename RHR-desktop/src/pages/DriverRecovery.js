@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { navCityFor } from '../utils/navCity';
 import { Plus, Truck } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import PageHeader from '../components/PageHeader';
@@ -19,7 +20,7 @@ const EMPTY_FORM = { driver_id: '', salesman_id: '', amount: '', notes: '' };
 export default function DriverRecovery() {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
 
   const [driversList, setDriversList] = useState([]);

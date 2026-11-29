@@ -1,4 +1,5 @@
 import { PENDING_BADGE } from '../utils/pending';
+import { navCityFor } from '../utils/navCity';
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -215,7 +216,7 @@ function filterCustomers(list, term) {
 export default function Customers({ onViewLedger, autoOpenCreate }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [tab, setTab] = useState('all');
   const [pending, setPending] = useState([]);

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { navCityFor } from '../utils/navCity';
 import { Plus, Store, UserX, Pencil, Search, BookOpen } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import Modal from '../components/Modal';
@@ -36,7 +37,7 @@ const emptyForm = () => ({
 export default function Suppliers({ onViewVendorLedger }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);

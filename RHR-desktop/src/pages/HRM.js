@@ -1,4 +1,5 @@
-import { PENDING_RING, PENDING_BADGE } from '../utils/pending';
+import { PENDING_RING, PENDING_BADGE } from '../utils/pending';
+import { navCityFor } from '../utils/navCity';
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Briefcase, Clock, DollarSign, CalendarCheck, Download, UserPlus,
@@ -44,7 +45,7 @@ function getInitials(name) {
 export default function HRM() {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [staff, setStaff] = useState([]);
   const [userId, setUserId] = useState('');

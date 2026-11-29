@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { navCityFor } from '../utils/navCity';
 import { Landmark, Plus, ArrowLeftRight, BookOpen, RefreshCw, Pencil, Trash2, Download, ChevronDown, ChevronUp, Info } from 'lucide-react';
 import { exportLedgerPdf, pdfAmount, pdfMoney, pdfDate, cityNameOf } from '../utils/ledgerPdf';
 import api, { getCurrentUser } from '../services/api';
@@ -18,7 +19,7 @@ const KARACHI_COMPANY_ID = '1e5962c6-33a7-460b-913e-9e08db46973a';
 export default function Bank({ initialTab, initialTabToken }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [tab, setTab] = useState('accounts');
   const [accounts, setAccounts] = useState([]);
@@ -98,7 +99,7 @@ export default function Bank({ initialTab, initialTabToken }) {
   // …and once that city's accounts are loaded, open the account that was clicked.
   useEffect(() => {
     if (!pendingOpenId || loading) return;
-    const acct = accounts.find((a) => a.id === pendingOpenId);
+    const acct = accounts.find((a) => a.id === pendingOpenId && (selectedCity === 'all' || !a.company_id || a.company_id === selectedCity));
     if (acct) { setPendingOpenId(null); openLedger(acct); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingOpenId, accounts, loading]);
@@ -178,7 +179,12 @@ export default function Bank({ initialTab, initialTabToken }) {
     }
   };
 
+  // Only the answer for the city that is selected NOW may be shown — a slower
+  // answer for the previous city (e.g. the default Karachi) must not overwrite it.
+  const cityRef = useRef(selectedCity);
+  cityRef.current = selectedCity;
   const loadAll = async () => {
+    const forCity = selectedCity;
     setLoading(true);
     setError('');
     try {
@@ -193,16 +199,17 @@ export default function Bank({ initialTab, initialTabToken }) {
             fetchAllCities('/bank/accounts'),
             fetchAllCities('/bank/transactions')
           ]);
+      if (cityRef.current !== forCity) return; // city changed meanwhile
       setAccounts(accountsData);
       setTransactions(transactionsData);
       try {
         const sumResp = await api.get('/bank/summary', { params: companyFilter ? params : {} });
-        setBankSummary(sumResp.data?.data || null);
+        if (cityRef.current === forCity) setBankSummary(sumResp.data?.data || null);
       } catch (_) { setBankSummary(null); }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load bank data.');
     } finally {
-      setLoading(false);
+      if (cityRef.current === forCity) setLoading(false);
     }
   };
 

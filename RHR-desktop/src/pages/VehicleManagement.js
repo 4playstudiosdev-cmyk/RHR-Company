@@ -1,4 +1,5 @@
 import { PENDING_RING, PENDING_BADGE } from '../utils/pending';
+import { navCityFor } from '../utils/navCity';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Car, BarChart3, Plus, Download, User, Trash2, Route,
@@ -90,7 +91,7 @@ function SummaryCard({ icon: Icon, value, label, color }) {
 export default function VehicleManagement() {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [tab, setTab] = useState('vehicles');
 

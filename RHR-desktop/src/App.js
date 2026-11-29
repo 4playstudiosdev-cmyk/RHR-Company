@@ -55,6 +55,7 @@ import ManufacturingEmployees from './pages/ManufacturingEmployees';
 import Promotions from './pages/Promotions';
 import WhatsappBroadcast from './pages/WhatsappBroadcast';
 import Outstanding from './pages/Outstanding';
+import { isNavCityFresh } from './utils/navCity';
 
 const PAGES = {
   dashboard: Dashboard,
@@ -195,6 +196,8 @@ function AppShell() {
   const [targetTab, setTargetTab] = useState(null); // { page, tab, token }
   const goToTab = (pageKey, tab) => {
     setTargetTab(tab ? { page: pageKey, tab, token: Date.now() } : null);
+    // already on that page but a notification asks for another city: reopen it
+    if (pageKey === page && isNavCityFresh()) setRefreshKey((k) => k + 1);
     setPage(pageKey);
     setSidebarOpen(false);
   };
@@ -277,6 +280,7 @@ function AppShell() {
 
   const goToOrder = (orderNumber) => {
     setTargetOrderNumber(orderNumber);
+    if (page === 'orders' && isNavCityFresh()) setRefreshKey((k) => k + 1);
     setPage('orders');
   };
 

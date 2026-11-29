@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { navCityFor, setNavCity } from '../utils/navCity';
 import { FileText, RefreshCw, Download, Calendar, X } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -321,11 +322,16 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
 }
 
 // ─── On-screen section component ──────────────────────────────────────
-function Section({ title, children }) {
+function Section({ title, children, onOpen, openLabel }) {
   return (
     <div className="bg-white rounded-2xl shadow-card border border-gray-100 overflow-hidden mb-5">
-      <div className="bg-navy px-5 py-3">
+      <div className="bg-navy px-5 py-3 flex items-center justify-between gap-3">
         <h3 className="text-white font-bold text-sm tracking-wide uppercase">{title}</h3>
+        {onOpen && (
+          <button type="button" onClick={onOpen} className="text-[11px] font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline whitespace-nowrap">
+            {openLabel || 'Open'} →
+          </button>
+        )}
       </div>
       {children}
     </div>
@@ -336,9 +342,9 @@ function NoData({ msg }) {
   return <p className="text-xs text-gray-400 italic px-5 py-4">{msg}</p>;
 }
 
-export default function DailyReport({ setPage, onGoToRecovery }) {
+export default function DailyReport({ setPage, onGoToRecovery, onNavigate, onViewLedger }) {
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city
 
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [reportDate, setReportDate] = useState(todayISO());
@@ -347,6 +353,16 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
   const [error, setError] = useState('');
   const [pdfLoading, setPdfLoading] = useState(false);
   const [previewOrder, setPreviewOrder] = useState(null);
+
+  // Every card / section opens the page its numbers come from, on this report's
+  // city and date (super admin may be looking at another city than Karachi).
+  const withCity = (fn) => () => { setNavCity(selectedCity); fn(); };
+  const openRecovery = (salesmanId) => withCity(() => onGoToRecovery ? onGoToRecovery(salesmanId || '', reportDate) : setPage?.('recovery'));
+  const openExpenses = withCity(() => onNavigate ? onNavigate('expenses', { from: reportDate, to: reportDate }) : setPage?.('expenses'));
+  const openBank = withCity(() => onNavigate ? onNavigate('bank', { city: selectedCity }) : setPage?.('bank'));
+  const openSales = withCity(() => onNavigate ? onNavigate('orders', { tab: 'delivered', date: 'custom', from: reportDate, to: reportDate, city: selectedCity }) : setPage?.('orders'));
+  const openProduction = withCity(() => setPage?.('production-log'));
+  const openLedger = (customerId) => withCity(() => onViewLedger?.(customerId));
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -433,10 +449,10 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
           {/* ── Summary cards — row 1 (4 cards) ── */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
             {[
-              { label: 'Previous Balance', value: fmtPKR(s.previous_cash_balance), color: 'text-navy' },
-              { label: 'Total Recovery', value: fmtPKR(s.total_recovery), color: 'text-green-700' },
-              { label: 'Total Expenses', value: fmtPKR(s.total_expenses), color: 'text-red-600' },
-              { label: 'Net Balance', value: fmtPKR(s.net_cash), color: 'text-green-700', onClick: () => setPage?.('bank') },
+              { label: 'Previous Balance', value: fmtPKR(s.previous_cash_balance), color: 'text-navy', onClick: openBank, hint: 'View Bank →' },
+              { label: 'Total Recovery', value: fmtPKR(s.total_recovery), color: 'text-green-700', onClick: openRecovery(), hint: 'View Recovery History →' },
+              { label: 'Total Expenses', value: fmtPKR(s.total_expenses), color: 'text-red-600', onClick: openExpenses, hint: 'View Expenses →' },
+              { label: 'Net Balance', value: fmtPKR(s.net_cash), color: 'text-green-700', onClick: openBank, hint: 'View Bank →' },
             ].map((c) => (
               <div
                 key={c.label}
@@ -445,26 +461,31 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
               >
                 <p className="text-xs text-gray-400 font-semibold uppercase tracking-wide">{c.label}</p>
                 <p className={`text-base font-bold mt-0.5 ${c.color}`}>{c.value}</p>
-                {c.onClick && <p className="text-[10px] text-navy/50 mt-0.5">View Bank →</p>}
+                {c.onClick && <p className="text-[10px] text-navy/50 mt-0.5">{c.hint}</p>}
               </div>
             ))}
           </div>
           {/* ── Summary cards — row 2 (3 cards centered) ── */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 sm:w-3/4 mx-auto">
             {[
-              { label: 'Total Sales', value: fmtPKR(s.total_sales), color: 'text-navy' },
-              { label: 'Total Prod. Cost', value: fmtPKR(s.total_cogs ?? 0), color: 'text-red-600' },
-              { label: 'Profit', value: fmtPKR(s.profit), color: s.profit >= 0 ? 'text-green-700' : 'text-red-600' },
+              { label: 'Total Sales', value: fmtPKR(s.total_sales), color: 'text-navy', onClick: openSales, hint: 'View delivered orders →' },
+              { label: 'Total Prod. Cost', value: fmtPKR(s.total_cogs ?? 0), color: 'text-red-600', onClick: openSales, hint: 'View delivered orders →' },
+              { label: 'Profit', value: fmtPKR(s.profit), color: s.profit >= 0 ? 'text-green-700' : 'text-red-600', onClick: openSales, hint: 'View delivered orders →' },
             ].map((c) => (
-              <div key={c.label} className="bg-white rounded-2xl border border-gray-100 shadow-card px-4 py-3">
+              <div
+                key={c.label}
+                onClick={c.onClick}
+                className="bg-white rounded-2xl border border-gray-100 shadow-card px-4 py-3 cursor-pointer hover:border-navy/40 hover:shadow-md transition-shadow"
+              >
                 <p className="text-xs text-gray-400 font-semibold uppercase tracking-wide">{c.label}</p>
                 <p className={`text-base font-bold mt-0.5 ${c.color}`}>{c.value}</p>
+                <p className="text-[10px] text-navy/50 mt-0.5">{c.hint}</p>
               </div>
             ))}
           </div>
 
           {/* ── Expenses ── */}
-          <Section title={`Expense — ${reportDate}`}>
+          <Section title={`Expense — ${reportDate}`} onOpen={openExpenses} openLabel="Open Expenses">
             {data.expenses.length === 0 ? <NoData msg="No expenses for this date." /> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -501,7 +522,7 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
           </Section>
 
           {/* ── Recovery ── */}
-          <Section title={`Recovery — ${reportDate}`}>
+          <Section title={`Recovery — ${reportDate}`} onOpen={openRecovery()} openLabel="Open Recovery History">
             {data.recovery.length === 0 ? <NoData msg="No recovery for this date." /> : (() => {
               const byS = {};
               data.recovery.forEach((r) => {
@@ -527,7 +548,7 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
                           <td className="px-4 py-2.5">
                             {onGoToRecovery && r.salesman_id ? (
                               <button
-                                onClick={() => onGoToRecovery(r.salesman_id, reportDate)}
+                                onClick={openRecovery(r.salesman_id)}
                                 className="font-medium text-navy hover:text-orange hover:underline transition-colors cursor-pointer"
                                 title={`View ${r.salesman}'s recovery for ${reportDate}`}
                               >
@@ -555,7 +576,7 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
           </Section>
 
           {/* ── Customer Recovery: who paid, through which salesman, and what they still owe ── */}
-          <Section title={`Customer Recovery — ${reportDate}`}>
+          <Section title={`Customer Recovery — ${reportDate}`} onOpen={openRecovery()} openLabel="Open Recovery History">
             {data.recovery.length === 0 ? <NoData msg="No customer paid on this date." /> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -570,7 +591,11 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
                     {data.recovery.map((r, i) => (
                       <tr key={`${r.customer_id || r.customer}-${i}`} className="border-b border-gray-50 hover:bg-gray-50/60">
                         <td className="px-4 py-2.5 text-gray-400">{i + 1}</td>
-                        <td className="px-4 py-2.5 font-medium text-navy">{r.customer || '—'}</td>
+                        <td className="px-4 py-2.5 font-medium text-navy">
+                          {onViewLedger && r.customer_id ? (
+                            <button type="button" onClick={openLedger(r.customer_id)} className="hover:underline text-left" title={`Open ${r.customer}'s ledger`}>{r.customer || '—'}</button>
+                          ) : (r.customer || '—')}
+                        </td>
                         <td className="px-4 py-2.5 text-gray-600">{r.salesman || '—'}</td>
                         <td className="px-4 py-2.5 text-gray-500 text-xs">{recoveryMethodLabel(r)}</td>
                         <td className="px-4 py-2.5 text-right font-semibold text-green-700">{fmtPKR(r.amount)}</td>
@@ -593,7 +618,7 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
           </Section>
 
           {/* ── Sales ── */}
-          <Section title={`Sales (Delivered Orders) — ${reportDate}`}>
+          <Section title={`Sales (Delivered Orders) — ${reportDate}`} onOpen={openSales} openLabel="Open Delivered Orders">
             {data.sales.length === 0 ? <NoData msg="No delivered orders for this date." /> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -640,7 +665,7 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
           </Section>
 
           {/* ── Production ── */}
-          <Section title={`Production — ${reportDate}`}>
+          <Section title={`Production — ${reportDate}`} onOpen={openProduction} openLabel="Open Production">
             {data.production.length === 0 ? <NoData msg="No production for this date." /> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -725,7 +750,7 @@ export default function DailyReport({ setPage, onGoToRecovery }) {
 
           {/* ── Bank Detail ── */}
           {data.bank_detail && data.bank_detail.length > 0 && (
-            <Section title="Bank Detail">
+            <Section title="Bank Detail" onOpen={openBank} openLabel="Open Bank">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>

@@ -1,4 +1,5 @@
-import { PENDING_RING } from '../utils/pending';
+import { PENDING_RING } from '../utils/pending';
+import { navCityFor } from '../utils/navCity';
 import CustomerSelect from '../components/CustomerSelect';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -49,7 +50,7 @@ function getInitials(name) {
 export default function Salesmen({ onViewLedger }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [tab, setTab] = useState('pending');
   const [pending, setPending] = useState([]);

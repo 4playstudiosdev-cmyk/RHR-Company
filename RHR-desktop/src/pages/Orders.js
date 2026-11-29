@@ -1,4 +1,5 @@
 import { PENDING_BADGE } from '../utils/pending';
+import { navCityFor } from '../utils/navCity';
 import CustomerSelect from '../components/CustomerSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ShoppingCart, FileDown, Search, Plus, Minus, Trash2, Eye, Truck, Printer, X, Pencil } from 'lucide-react';
@@ -106,7 +107,7 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
   // super_admin and branch_admin now (previously super_admin only;
   // branch_admin couldn't see or use it on their own branch's orders).
   const canDeleteInvoices = user?.role === 'super_admin' || user?.role === 'branch_admin';
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);

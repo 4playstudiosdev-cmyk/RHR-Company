@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { navCityFor } from '../utils/navCity';
 import { Wallet, ImageOff, ExternalLink, ArrowLeftRight } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import StatusBadge from '../components/StatusBadge';
@@ -21,7 +22,7 @@ function getInitials(name) {
 export default function Payments() {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);

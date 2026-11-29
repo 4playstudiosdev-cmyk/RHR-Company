@@ -216,3 +216,9 @@ html.dark .bg-red-50\/40 { background-color: rgba(239, 68, 68, 0.08); }
 html.dark .border-red-100 { border-color: rgba(239, 68, 68, 0.25); }
 html.dark .divide-gray-50 > :not([hidden]) ~ :not([hidden]) { border-color: #263049; }
 html.dark .border-l-red-500 { border-left-color: #ef4444; }
+
+/* Dashboard calendar (dark): delivered / other events stayed light and the
+   text was unreadable. */
+html.dark .bg-emerald-50\/60 { background-color: rgba(16, 185, 129, 0.10); }
+html.dark .bg-navy-chip\/30 { background-color: rgba(99, 130, 255, 0.10); }
+html.dark .bg-navy-chip\/40 { background-color: rgba(99, 130, 255, 0.14); }

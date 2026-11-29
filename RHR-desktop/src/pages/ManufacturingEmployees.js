@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { navCityFor } from '../utils/navCity';
 import { HardHat, Users, CalendarCheck2, Wallet, Plus, Pencil, Trash2, Play } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import PageHeader from '../components/PageHeader';
@@ -32,7 +33,7 @@ const WORKER_POOL_SHARE = RATE_PER_BAG - HEAD_SHARE;
 export default function ManufacturingEmployees() {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [tab, setTab] = useState('heads');
 

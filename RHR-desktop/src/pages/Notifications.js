@@ -1,4 +1,5 @@
 import { routeForNotification, isRoutable, isUnreadAlert, isRequestNotification, isAdminAlert } from '../utils/notificationRoute';
+import { setNavCity } from '../utils/navCity';
 import { customerLabel } from '../utils/customerLabel';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, Send, History, Search, Users2, Radio, Package, MapPin } from 'lucide-react';
@@ -141,6 +142,7 @@ export default function Notifications({ setPage, onViewOrderNumber, onNavigate }
       api.patch(`/notifications/${n.id}/read`).catch(() => {});
     }
     if (!isClickable(n)) return;
+    setNavCity(n.company_id || null); // open the page on the notification's city
     const route = routeForNotification(n);
     if (route.order) onViewOrderNumber?.(route.order);
     else if (onNavigate) onNavigate(route.page, route.tab);

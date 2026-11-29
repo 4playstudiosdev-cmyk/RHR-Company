@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { navCityFor } from '../utils/navCity';
 import {
   TrendingUp, Package, CreditCard, Users, Truck, Wallet,
   Download, Search, ChevronLeft, ChevronRight, FileText
@@ -884,7 +885,7 @@ function RecoveryReport({ companyId, applied }) {
 // ─────────────────────── MAIN PAGE ───────────────────────
 export default function Reports() {
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [reportTab, setReportTab] = useState('sale');
   const [fromDate, setFromDate] = useState(defaultFrom());

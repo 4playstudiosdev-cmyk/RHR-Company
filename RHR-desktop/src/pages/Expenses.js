@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
-import jsPDF from 'jspdf';
+import jsPDF from 'jspdf';
+import { navCityFor } from '../utils/navCity';
 import autoTable from 'jspdf-autotable';
 import { Wallet, Plus, Download, Trash2, Receipt, Camera, Image as ImageIcon, X, Users, List, UserPlus, Search, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
@@ -135,13 +136,18 @@ function SearchablePersonFilter({ value, onChange, groups, totals = {} }) {
   );
 }
 
-export default function Expenses() {
+export default function Expenses({ initialTab, initialTabToken }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  // opened from the Daily Report: show that day's expenses
+  useEffect(() => {
+    if (!initialTab || typeof initialTab !== 'object') return;
+    if (initialTab.from) { setDateFrom(initialTab.from); setDateTo(initialTab.to || initialTab.from); }
+  }, [initialTab, initialTabToken]);
   const [expenses, setExpenses] = useState([]);
   const [bankAccounts, setBankAccounts] = useState([]);
   const [driversList, setDriversList] = useState([]);

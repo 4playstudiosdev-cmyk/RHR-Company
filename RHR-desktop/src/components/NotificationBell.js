@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, BellRing, X, LogIn, Megaphone, ShoppingCart, Wallet, UserPlus, Clock, Users, UserCog, Car, HandCoins, FileCheck, FileText, ArrowLeftRight } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import { routeForNotification, isUnreadAlert } from '../utils/notificationRoute';
+import { setNavCity } from '../utils/navCity';
 
 // icon per pending item kind (see GET /pending-counts/items)
 const KIND_ICON = {
@@ -115,8 +116,10 @@ export default function NotificationBell({ setPage, onViewOrderNumber, onNavigat
     setPage('notifications');
   };
 
-  const goTo = (route) => {
+  // city = the notification's branch: a super admin lands on THAT city
+  const goTo = (route, city) => {
     setOpen(false);
+    setNavCity(city || null);
     if (route?.order) onViewOrderNumber?.(route.order);
     else if (route?.page && onNavigate) onNavigate(route.page, route.tab);
     else if (route?.page) setPage(route.page);
@@ -126,14 +129,14 @@ export default function NotificationBell({ setPage, onViewOrderNumber, onNavigat
   // Needs-attention line — opening it marks it read too.
   const handleNotificationClick = (n) => {
     markOneRead(n);
-    goTo(routeForNotification(n));
+    goTo(routeForNotification(n), n.company_id);
   };
 
   const handlePendingClick = (it) => {
     notifications
       .filter((n) => !n.is_read && n.reference_id && (it.ref_ids || [it.id]).includes(n.reference_id))
       .forEach(markOneRead);
-    goTo(it.route);
+    goTo(it.route, it.company_id);
   };
 
   const handleToggle = () => {

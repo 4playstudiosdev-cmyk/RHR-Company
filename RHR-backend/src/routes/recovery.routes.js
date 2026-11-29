@@ -1102,6 +1102,22 @@ router.post('/transactions/me', authenticate, isSalesman, async (req, res) => {
 
     paymentMessages.paymentReceived({ customerId: customer_id, amount, method: 'cash' });
 
+    // Heads-up for the city's admins (super admin sees every city's) — opens
+    // Salesman Recovery > History on that city.
+    try {
+      const custRows = await pgrestGet('users', { select: 'full_name,shop_name', id: `eq.${customer_id}` }).catch(() => []);
+      const custName = custRows?.[0]?.shop_name || custRows?.[0]?.full_name || 'a customer';
+      const who = req.user.full_name || 'A salesman';
+      await pgrestPost('notifications', {
+        company_id:     req.user.company_id,
+        recipient_role: 'branch_admin',
+        title:          `Payment recorded — ${who}`,
+        body:           `${who} recorded a cash recovery of PKR ${Number(amount).toLocaleString()} from ${custName}${notes ? ` · Note: ${notes}` : ''}.`,
+        type:           'payment',
+        reference_id:   recovery?.id || null,
+      });
+    } catch (e) { /* non-fatal */ }
+
     return success(res, recovery, 'Cash collection recorded', 201);
   } catch (err) { return error(res, err.message); }
 });

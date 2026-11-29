@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { navCityFor } from '../utils/navCity';
 import { Plus, Search, Package, Pencil, Trash2, Upload, X, Image } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import Modal from '../components/Modal';
@@ -56,7 +57,7 @@ export default function Products() {
   const [uploading, setUploading]   = useState(false);
   const [categories, setCategories] = useState([]);
   const [branches, setBranches]     = useState([]);
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   // Used only for the Add-form's category dropdown/target branch and the
   // category tab list — those need one concrete real company_id even while

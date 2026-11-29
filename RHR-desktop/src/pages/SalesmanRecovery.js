@@ -1,4 +1,5 @@
 import { PENDING_RING, PENDING_BADGE } from '../utils/pending';
+import { navCityFor } from '../utils/navCity';
 import { customerLabel } from '../utils/customerLabel';
 import CustomerSelect from '../components/CustomerSelect';
 import DateRangeFilter from '../components/DateRangeFilter';
@@ -82,7 +83,7 @@ function PhotoButton({ url, onOpen }) {
 export default function SalesmanRecovery({ initialTab, initialTabToken, initialRecoveryFilter, onGlobalCompanyChange }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId;
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city
   const [selectedCity, setSelectedCity] = useState(defaultCity);
   const [tab, setTab] = useState(initialRecoveryFilter ? 'history' : (initialTab || 'add'));
   // opened from a notification: jump to the tab it is about

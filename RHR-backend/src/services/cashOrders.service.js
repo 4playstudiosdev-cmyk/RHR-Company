@@ -27,6 +27,10 @@ async function recordCashOrderReceipt(order, { date } = {}) {
   if (!order?.id || !(Number(order.total_amount) > 0)) return null;
   if (await findCashOrderRecovery(order.id)) return null;
   const day = date || order.order_date || pktToday();
+  // The receipt always comes right AFTER the order's own ledger line (billed,
+  // then received) — never before it.
+  const orderLine = (await pgrestGet('ledger_entries', { select: 'created_at', reference_type: 'eq.order', reference_id: `eq.${order.id}`, order: 'created_at.desc', limit: '1' }).catch(() => []))?.[0];
+  const receiptAt = orderLine ? new Date(new Date(orderLine.created_at).getTime() + 1000).toISOString() : new Date().toISOString();
   const [rec] = await pgrestPost('salesman_recoveries', {
     company_id: order.company_id,
     salesman_id: order.salesman_id || null,
@@ -50,7 +54,7 @@ async function recordCashOrderReceipt(order, { date } = {}) {
     reference_type: 'recovery',
     reference_id: rec.id,
     created_by: null,
-    created_at: `${day}T00:00:00.000Z`,
+    created_at: receiptAt,
   });
   await recalc(order.customer_id);
   return rec;
@@ -72,7 +76,8 @@ async function moveCashOrderDate(orderId, newDate) {
   const rec = await findCashOrderRecovery(orderId);
   if (!rec) return false;
   await pgrestPatch('salesman_recoveries', { id: `eq.${rec.id}` }, { recovery_date: newDate });
-  await pgrestPatch('ledger_entries', { reference_id: `eq.${rec.id}` }, { created_at: `${newDate}T00:00:00.000Z` });
+  // order line moves to 00:00:00 — the receipt stays just after it
+  await pgrestPatch('ledger_entries', { reference_id: `eq.${rec.id}` }, { created_at: `${newDate}T00:00:01.000Z` });
   await recalc(rec.customer_id);
   return true;
 }

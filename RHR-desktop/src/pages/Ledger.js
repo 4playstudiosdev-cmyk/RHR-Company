@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
+import { navCityFor } from '../utils/navCity';
 import CustomerSelect from '../components/CustomerSelect';
 import { BookOpen, Plus, FileText, FileSpreadsheet, TrendingDown, TrendingUp, Wallet, Trash2, Info, ChevronDown, ChevronUp, Pencil, Check, X } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
@@ -96,7 +97,7 @@ function enrichRecoveryDescription(entry, payments) {
 export default function Ledger({ initialCustomerId, onViewOrderNumber }) {
   const toast = useToast();
   const user = getCurrentUser();
-  const defaultCity = user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId; // KHI default
+  const defaultCity = navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : user?.companyId); // a clicked notification can open another city // KHI default
   const [selectedCity, setSelectedCity] = useState(defaultCity);
 
   const [customers, setCustomers] = useState([]);
