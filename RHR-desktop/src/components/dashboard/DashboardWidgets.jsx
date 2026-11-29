@@ -549,10 +549,22 @@ export function BankBalanceSummary({ companyId, setPage, onNavigate }) {
   );
   if (!data) return null;
 
-  const cards = [
-    { key: 'cash', label: 'Cash in Hand', sub: 'All cash collected', value: data.cash_in_hand, icon: Banknote, isCash: true },
-    ...(data.accounts || []).map(a => ({ key: a.id, label: a.account_name, sub: a.bank_name, value: a.current_balance, icon: Landmark, isCash: false, account: a })),
-  ];
+  // Each city's Cash in Hand is its own card (Karachi, Hyderabad, Sukkur differ),
+  // shown first; with All Cities selected every card says which city it is.
+  const CITY = { '1e5962c6-33a7-460b-913e-9e08db46973a': 'Karachi', '09a1fda3-7ac0-406a-8f42-75d973dc3b7e': 'Hyderabad', '00f79d89-0d36-4704-8865-fc7bbd662267': 'Sukkur' };
+  const isCashAcct = (a) => a.bank_name === 'Cash' || /cash in hand/i.test(a.account_name || '');
+  const cards = [...(data.accounts || [])]
+    .sort((x, y) => (isCashAcct(y) ? 1 : 0) - (isCashAcct(x) ? 1 : 0))
+    .map(a => {
+      const cash = isCashAcct(a);
+      const city = !companyId ? CITY[a.company_id] : null;
+      return {
+        key: a.id,
+        label: cash ? (city ? `Cash in Hand — ${city}` : 'Cash in Hand') : a.account_name,
+        sub: cash ? (city ? 'Office cash' : 'Office cash') : [a.bank_name, city].filter(Boolean).join(' · '),
+        value: a.current_balance, icon: cash ? Banknote : Landmark, isCash: cash, account: a,
+      };
+    });
   // Clicking a card opens THAT account's ledger in its own city on the Bank page.
   const openCard = (c) => {
     let acct = c.account;

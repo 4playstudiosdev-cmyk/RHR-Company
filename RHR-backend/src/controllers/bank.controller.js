@@ -945,8 +945,9 @@ const getBankSummary = async (req, res) => {
       const real = await Promise.all((accounts || []).map((a) => buildAccountLedger(a).then((en) => (en.length ? en[en.length - 1].balance : Number(a.opening_balance || 0)))));
       accountsWithBalance.forEach((a, i) => { a.current_balance = real[i]; });
     } catch (_) { /* keep the quick figures */ }
-    const cashRowReal = accountsWithBalance.find((a) => a.bank_name === 'Cash' || a.account_name?.toLowerCase().includes('cash in hand'));
-    const cashInHandReal = cashRowReal ? cashRowReal.current_balance : cashInHand;
+    // every city has its own Cash in Hand account: total them (all-cities view)
+    const cashRows = accountsWithBalance.filter((a) => a.bank_name === 'Cash' || a.account_name?.toLowerCase().includes('cash in hand'));
+    const cashInHandReal = cashRows.length ? cashRows.reduce((t, a) => t + a.current_balance, 0) : cashInHand;
 
     const totalBank = accountsWithBalance.reduce((s, a) => s + a.current_balance, 0);
 
@@ -954,7 +955,7 @@ const getBankSummary = async (req, res) => {
       cash_in_hand: cashInHandReal,
       accounts: accountsWithBalance,
       total_bank: totalBank,
-      grand_total: cashInHandReal + totalBank,
+      grand_total: totalBank, // already includes each city's Cash in Hand account
     });
   } catch (err) { return error(res, err.message); }
 };
