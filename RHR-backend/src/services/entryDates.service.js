@@ -95,6 +95,8 @@ async function moveOrderDate(orderId, newDate, companyFilter = {}) {
   const lines = await pgrestGetRaw(`ledger_entries?select=id&reference_type=eq.order&reference_id=eq.${orderId}`).catch(() => []);
   for (const l of lines || []) await pgrestPatch('ledger_entries', { id: `eq.${l.id}` }, { created_at: ledgerTs(newDate) });
   if (lines?.length && prev.customer_id) { try { await recalcCustomerLedger(prev.customer_id); } catch (_) {} }
+  // a cash order's receipt (recovery + ledger credit + office cash) moves too
+  try { await require('./cashOrders.service').moveCashOrderDate(orderId, newDate); } catch (_) {}
   return { prev, ledger_lines: (lines || []).length };
 }
 

@@ -1579,7 +1579,9 @@ export default function SalesmanRecovery({ initialTab, initialTabToken, initialR
                         <td className="px-5 py-3.5 text-gray-600 text-xs max-w-[260px]">
                           {(() => {
                             const isVendor = t.payment_type === 'vendor_transfer';
+                            const isCashOrder = t.payment_method === 'cash_order';
                             const title = isVendor ? 'Vendor Transfer'
+                              : isCashOrder ? 'Cash order — received in office cash'
                               : t.payment_type === 'bank' ? 'Bank Transfer'
                               : t.payment_type === 'cheque' ? 'Cheque'
                               : t.payment_type === 'cash' ? 'Cash'
@@ -1588,7 +1590,7 @@ export default function SalesmanRecovery({ initialTab, initialTabToken, initialR
                               ? (t.payment_method === 'bank_transfer' ? 'Bank transfer' : t.payment_method === 'cheque' ? 'Cheque' : 'Cash')
                               : null;
                             const b = t.bank_account;
-                            const ref = t.reference_number && !b ? t.reference_number : null;
+                            const ref = t.reference_number && !b && !isCashOrder ? t.reference_number : null;
                             return (
                               <>
                                 <span className="block font-semibold text-navy text-[13px] capitalize">{title}</span>

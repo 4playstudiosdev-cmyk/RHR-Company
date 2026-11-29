@@ -551,23 +551,11 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
     // instead, so it is never received twice.)
     if (!(amountCollected != null && Number(amountCollected) > 0) && await isCashOrder(id)) {
       try {
-        const already = await pgrestGet('ledger_entries', {
-          select: 'id', reference_type: 'eq.delivery', reference_id: `eq.${id}`, entry_type: 'eq.credit',
-        }).catch(() => []);
-        if (!already?.length && Number(updated.total_amount) > 0) {
-          await pgrestPost('ledger_entries', {
-            company_id: updated.company_id,
-            customer_id: updated.customer_id,
-            entry_type: 'credit',
-            amount: Number(updated.total_amount),
-            running_balance: 0, // set by the recalc below
-            description: `Cash received with order ${updated.order_number} (cash order)`,
-            reference_type: 'delivery',
-            reference_id: id,
-            created_by: null,
-          });
-          await recalcCustomerLedger(updated.customer_id);
-        }
+        // Salesman Recovery entry + one ledger credit + office Cash in Hand
+        // (services/cashOrders.service.js). Dated the delivery day.
+        await require('./cashOrders.service').recordCashOrderReceipt(updated, {
+          date: new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10),
+        });
       } catch (err) {
         console.error(`Cash-order receipt for delivered order ${id} failed:`, err.message);
       }

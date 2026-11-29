@@ -617,10 +617,14 @@ const getBankLedger = async (req, res) => {
 // "Cash received with order … (cash order)" lines of a branch — written when a
 // cash order is delivered (orders.service), linked to the order (reference_id).
 async function cashOrderReceipts(companyId) {
-  if (!companyId) return [];
-  return pgrestGetRaw(
-    `ledger_entries?select=id,amount,created_at,description&reference_type=eq.delivery&reference_id=not.is.null&entry_type=eq.credit&company_id=eq.${companyId}&order=created_at.asc`
-  ).catch(() => []);
+  // Salesman Recovery entries of CASH orders (services/cashOrders.service.js)
+  const rows = await require('../services/cashOrders.service').cashOrderReceiptsForCompany(companyId);
+  return rows.map((r) => ({
+    id: r.id,
+    amount: r.amount,
+    created_at: r.recovery_date,
+    description: `Cash order — ${r.users?.shop_name || r.users?.full_name || 'customer'} · ${(r.notes || '').replace(/ — paid in cash.*/, '')}`,
+  }));
 }
 
 // One account's full ledger (opening, transfers, cheques, expenses, Direct

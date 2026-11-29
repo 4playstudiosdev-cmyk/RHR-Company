@@ -1422,21 +1422,18 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
               <div className="space-y-2">
                 {orderForm.items.map((item, i) => (
                   <div key={i} className="flex gap-2">
-                    <select
+                    <SearchSelect
+                      className="flex-1 min-w-0"
                       value={item.product_id}
                       onChange={(e) => updateItem(i, 'product_id', e.target.value)}
-                      className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy bg-white"
-                    >
-                      <option value="">Select product...</option>
-                      {products.map((p) => {
-                        const hasCustomPrice = p.id in customerCustomPrices;
-                        return (
-                          <option key={p.id} value={p.id}>
-                            {p.name} — PKR {getEffectivePrice(p).toLocaleString()}{hasCustomPrice ? ' (custom price)' : ''} (Stock: {p.stock_quantity} {p.unit})
-                          </option>
-                        );
-                      })}
-                    </select>
+                      placeholder="Search product…"
+                      noun="products"
+                      options={products.map((p) => ({
+                        value: p.id,
+                        label: `${p.name} — PKR ${getEffectivePrice(p).toLocaleString()}${p.id in customerCustomPrices ? ' (custom price)' : ''}`,
+                        sub: `Stock: ${p.stock_quantity} ${p.unit || ''}`,
+                      }))}
+                    />
                     {(() => {
                       const prod = products.find((pr) => pr.id === item.product_id);
                       if (!(prod && isGroutProduct(prod))) return null;
@@ -1862,18 +1859,17 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
             <div className="flex gap-2 items-end border-t border-gray-100 pt-3">
               <div className="flex-1 min-w-0">
                 <label className="block text-xs font-medium text-gray-700 mb-1">Add Product</label>
-                <select
+                <SearchSelect
                   value={addProductId}
                   onChange={(e) => setAddProductId(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy bg-white"
-                >
-                  <option value="">Select product...</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — PKR {getEffectivePrice(p, invoiceOrder?.customer_id).toLocaleString()}{p.id in customerCustomPrices ? ' (custom price)' : ''}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Search product…"
+                  noun="products"
+                  options={products.map((p) => ({
+                    value: p.id,
+                    label: `${p.name} — PKR ${getEffectivePrice(p, invoiceOrder?.customer_id).toLocaleString()}${p.id in customerCustomPrices ? ' (custom price)' : ''}`,
+                    sub: `Stock: ${p.stock_quantity} ${p.unit || ''}`,
+                  }))}
+                />
               </div>
               <input
                 type="number"

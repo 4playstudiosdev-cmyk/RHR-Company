@@ -86,7 +86,7 @@ const getSalesmanAnalytics = async (req, res) => {
       }),
       // cash in hand is all-time (not date-ranged): approved cash collected
       // minus approved deposits — same formula as the salesman's own app
-      pgrestGet('salesman_recoveries', { select: 'amount', salesman_id: `eq.${id}`, payment_type: 'eq.cash', status: 'eq.approved' }),
+      pgrestGet('salesman_recoveries', { select: 'amount', salesman_id: `eq.${id}`, payment_type: 'eq.cash', status: 'eq.approved', or: '(payment_method.is.null,payment_method.neq.cash_order)' }),
       pgrestGet('salesman_cash_closings', { select: 'amount,status', salesman_id: `eq.${id}`, status: 'in.(approved,pending)' }),
       pgrestGet('users', { select: 'id,full_name,shop_name,phone', salesman_id: `eq.${id}`, role: 'eq.customer', is_approved: 'eq.true', order: 'shop_name.asc' }),
     ]);

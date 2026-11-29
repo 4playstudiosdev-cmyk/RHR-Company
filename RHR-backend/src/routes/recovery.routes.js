@@ -400,6 +400,7 @@ router.get('/cash-in-hand/:salesmanId', authenticate, isAdmin, async (req, res) 
       salesman_id: `eq.${req.params.salesmanId}`,
       payment_type: 'eq.cash',
       status: 'eq.approved',
+      or: '(payment_method.is.null,payment_method.neq.cash_order)',
     });
     const totalCash = (collected || []).reduce((s, r) => s + Number(r.amount), 0);
 
@@ -422,7 +423,7 @@ router.get('/cash-in-hand/:salesmanId', authenticate, isAdmin, async (req, res) 
 // ownerKey: 'salesman_id' | 'driver_id'.
 async function cashPosition(ownerKey, ownerId) {
   const [collected, closings] = await Promise.all([
-    pgrestGet('salesman_recoveries', { select: 'amount', [ownerKey]: `eq.${ownerId}`, payment_type: 'eq.cash', status: 'eq.approved' }),
+    pgrestGet('salesman_recoveries', { select: 'amount', [ownerKey]: `eq.${ownerId}`, payment_type: 'eq.cash', status: 'eq.approved', or: '(payment_method.is.null,payment_method.neq.cash_order)' }),
     pgrestGet('salesman_cash_closings', { select: 'amount,status', [ownerKey]: `eq.${ownerId}`, status: 'in.(approved,pending)' }),
   ]);
   const sum = (rows) => (rows || []).reduce((s, r) => s + Number(r.amount), 0);
@@ -733,6 +734,7 @@ router.get('/cash-summary', authenticate, isAdmin, async (req, res) => {
         select: 'salesman_id,amount,payment_type,status,recovery_date',
         payment_type: 'eq.cash',
         status: 'eq.approved',
+        or: '(payment_method.is.null,payment_method.neq.cash_order)',
         ...cfObj,
       }),
       pgrestGet('salesman_cash_closings', {
@@ -1220,6 +1222,7 @@ router.get('/transactions/me', authenticate, isSalesman, async (req, res) => {
       select: RECOVERY_SELECT,
       salesman_id: `eq.${req.user.id}`,
       status: 'neq.deleted',
+      or: '(payment_method.is.null,payment_method.neq.cash_order)', // office cash orders aren't his
       order: 'recovery_date.desc,created_at.desc',
     });
     return success(res, data);
@@ -1236,6 +1239,7 @@ router.get('/my-cash-in-hand', authenticate, isSalesman, async (req, res) => {
       salesman_id: `eq.${req.user.id}`,
       payment_type: 'eq.cash',
       status: 'eq.approved',
+      or: '(payment_method.is.null,payment_method.neq.cash_order)',
     });
     const totalCash = (collected || []).reduce((s, r) => s + Number(r.amount), 0);
 
@@ -1263,7 +1267,7 @@ router.get('/my-cash-in-hand', authenticate, isSalesman, async (req, res) => {
 // ownerKey: 'salesman_id' | 'driver_id'.
 async function checkFullDeposit(ownerKey, ownerId, amount) {
   const [collected, closings] = await Promise.all([
-    pgrestGet('salesman_recoveries', { select: 'amount', [ownerKey]: `eq.${ownerId}`, payment_type: 'eq.cash', status: 'eq.approved' }),
+    pgrestGet('salesman_recoveries', { select: 'amount', [ownerKey]: `eq.${ownerId}`, payment_type: 'eq.cash', status: 'eq.approved', or: '(payment_method.is.null,payment_method.neq.cash_order)' }),
     pgrestGet('salesman_cash_closings', { select: 'amount,status', [ownerKey]: `eq.${ownerId}`, status: 'in.(approved,pending)' }),
   ]);
   const sum = (rows) => (rows || []).reduce((s, r) => s + Number(r.amount), 0);
@@ -1389,6 +1393,7 @@ router.get('/my-driver-cash-in-hand', authenticate, isDriver, async (req, res) =
       driver_id: `eq.${req.user.id}`,
       payment_type: 'eq.cash',
       status: 'eq.approved',
+      or: '(payment_method.is.null,payment_method.neq.cash_order)',
     });
     const totalCash = (collected || []).reduce((s, r) => s + Number(r.amount), 0);
 
