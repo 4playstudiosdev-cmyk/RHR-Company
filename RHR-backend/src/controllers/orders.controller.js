@@ -148,7 +148,7 @@ const updateOrderStatus = async (req, res) => {
   console.log('================================');
 
   try {
-    const { status, driver_id, car_number, delivery_address, delivered_bags, returned_bags, delivery_notes, priority, cancellation_reason, payment_mode } = req.body;
+    const { status, driver_id, car_number, delivery_address, delivered_bags, returned_bags, delivery_notes, priority, cancellation_reason, payment_mode, dispatch_notes } = req.body;
     if (!status) return error(res, 'status is required', 400);
     if (status === 'cancelled' && !cancellation_reason)
       return error(res, 'A cancellation reason is required', 400);
@@ -163,6 +163,7 @@ const updateOrderStatus = async (req, res) => {
       priority,
       cancellationReason: cancellation_reason,
       paymentMode: payment_mode, // cash / credit chosen at dispatch
+      dispatchNotes: dispatch_notes,
     });
     if (before.order && before.order.status !== status) {
       logActivity({

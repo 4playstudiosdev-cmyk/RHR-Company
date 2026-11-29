@@ -407,6 +407,14 @@ async function setPaymentMode(orderId, mode) {
     await pgrestPatch('orders', { id: `eq.${orderId}` }, { notes });
   } catch (e) { console.error('payment mode not saved:', e.message); }
 }
+async function addDispatchNote(orderId, note) {
+  try {
+    const o = (await pgrestGet('orders', { select: 'notes', id: `eq.${orderId}` }))?.[0];
+    const base = String(o?.notes || '').replace(/s*Dispatch note: [^[]*/g, '').trim();
+    await pgrestPatch('orders', { id: `eq.${orderId}` }, { notes: `${base}${base ? ' ' : ''}Dispatch note: ${note}` });
+  } catch (e) { console.error('dispatch note not saved:', e.message); }
+}
+
 async function isCashOrder(orderId) {
   try {
     const o = (await pgrestGet('orders', { select: 'payment_mode,notes', id: `eq.${orderId}` }))?.[0];
@@ -429,7 +437,7 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
   if (!isValidTransition(existingRows[0].status, status))
     throw new Error(`Cannot move an order from "${existingRows[0].status}" to "${status}"`);
 
-  const { driverId, carNumber, deliveryAddress, deliveredBags, returnedBags, deliveryNotes, priority, amountCollected, collectingDriverId, cancellationReason, paymentMode } = dispatchInfo;
+  const { driverId, carNumber, deliveryAddress, deliveredBags, returnedBags, deliveryNotes, priority, amountCollected, collectingDriverId, cancellationReason, paymentMode, dispatchNotes } = dispatchInfo;
   if (driverId) {
     const drivers = await pgrestGet('drivers', {
       select: 'id',
@@ -472,6 +480,11 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
   // Cash / Credit chosen when dispatching (decides what happens on delivery).
   if (status === 'dispatched' && (paymentMode === 'cash' || paymentMode === 'credit')) {
     await setPaymentMode(id, paymentMode);
+  }
+  // Note written in the Dispatch window — kept on the order (shown in the
+  // customer ledger and, for a cash order, on its Salesman Recovery entry).
+  if (status === 'dispatched' && dispatchNotes && String(dispatchNotes).trim()) {
+    await addDispatchNote(id, String(dispatchNotes).trim().slice(0, 500));
   }
 
   // Auto-generate invoice when order is confirmed

@@ -158,7 +158,7 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
 
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [dispatchingOrder, setDispatchingOrder] = useState(null);
-  const [dispatchForm, setDispatchForm] = useState({ driver_id: '', car_number: '', delivery_address: '', priority: 'normal', payment_mode: 'credit' });
+  const [dispatchForm, setDispatchForm] = useState({ driver_id: '', car_number: '', delivery_address: '', priority: 'normal', payment_mode: 'credit', dispatch_notes: '' });
   const [driversList, setDriversList] = useState([]);
   const [dispatching, setDispatching] = useState(false);
 
@@ -485,7 +485,7 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
 
   const openDispatchModal = async (order) => {
     setDispatchingOrder(order);
-    setDispatchForm({ driver_id: '', car_number: '', delivery_address: order.delivery_address || '', priority: 'normal', payment_mode: 'credit' });
+    setDispatchForm({ driver_id: '', car_number: '', delivery_address: order.delivery_address || '', priority: 'normal', payment_mode: 'credit', dispatch_notes: '' });
     setShowDispatchModal(true);
     if (driversList.length === 0) {
       try {
@@ -514,6 +514,7 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
         delivery_address: dispatchForm.delivery_address,
         priority: dispatchForm.priority,
         payment_mode: dispatchForm.payment_mode,
+        dispatch_notes: dispatchForm.dispatch_notes,
       });
       // Show the chosen driver / vehicle on the row right away (was "—" until refresh)
       const chosenDriver = driversList.find((d) => d.id === dispatchForm.driver_id);
@@ -1768,6 +1769,18 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
                   ? 'Cash: customer has paid — when delivered, the ledger shows the order billed and the same amount received.'
                   : 'Credit: when delivered, the order is billed to the customer; the salesman recovers it later.'}
               </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Notes</label>
+              <textarea
+                rows={2}
+                value={dispatchForm.dispatch_notes}
+                onChange={(e) => setDispatchForm({ ...dispatchForm, dispatch_notes: e.target.value })}
+                placeholder="e.g. Paid cash to driver / deliver after 5 pm…"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
+              />
+              <p className="text-xs text-gray-400 mt-1">Shown with the order in the customer ledger and, for a cash order, in Salesman Recovery.</p>
             </div>
 
             <div className="flex justify-end gap-3 pt-2">

@@ -99,14 +99,28 @@ function methodFromText(e) {
   return null;
 }
 async function addPaymentMethods(entries, customerId) {
-  const data = entries || [];
+  let data = entries || [];
+  // Order lines: the order's notes (incl. the note written when dispatching).
+  const orderIds = [...new Set(data.filter((e) => e.reference_type === 'order' && e.reference_id).map((e) => e.reference_id))];
+  if (orderIds.length) {
+    try {
+      const orders = await pgrestGetRaw(`orders?select=id,notes,delivery_notes&id=in.(${orderIds.join(',')})`);
+      const byId = Object.fromEntries((orders || []).map((o) => [o.id, o]));
+      data = data.map((e) => {
+        const o = e.reference_type === 'order' && byId[e.reference_id];
+        if (!o) return e;
+        const text = [cleanOrderNotes(o.notes), o.delivery_notes ? `Delivery: ${o.delivery_notes}` : null].filter(Boolean).join(' · ');
+        return text ? { ...e, entry_notes: text } : e;
+      });
+    } catch (_) { /* notes are extra */ }
+  }
   const credits = data.filter((e) => e.entry_type === 'credit' && e.reference_type !== 'opening_balance');
   if (!credits.length) return data;
   let recById = {};
   let acctById = {};
   try {
     const recs = await pgrestGetRaw(
-      `salesman_recoveries?select=id,payment_type,payment_method,reference_number,cheque_number,cheque_bank&customer_id=eq.${customerId}`
+      `salesman_recoveries?select=id,payment_type,payment_method,reference_number,cheque_number,cheque_bank,notes&customer_id=eq.${customerId}`
     );
     recById = Object.fromEntries((recs || []).map((r) => [r.id, r]));
     const acctIds = [...new Set((recs || []).map((r) => r.reference_number).filter((v) => /^[0-9a-f-]{36}$/i.test(v || '')))];
@@ -119,8 +133,17 @@ async function addPaymentMethods(entries, customerId) {
     if (e.entry_type !== 'credit' || e.reference_type === 'opening_balance') return e;
     const r = e.reference_id && recById[e.reference_id];
     const label = r ? methodOfRecovery(r, acctById) : methodFromText(e);
-    return label ? { ...e, payment_method_label: label } : e;
+    const out = label ? { ...e, payment_method_label: label } : { ...e };
+    // the note the salesman / admin wrote when recording the payment
+    if (r?.notes) out.entry_notes = r.notes;
+    return out;
   });
+}
+
+// order notes without the internal tags ("[Payment: CASH]")
+function cleanOrderNotes(notes) {
+  const t = String(notes || '').replace(/\[Payment: CASH\]/g, '').replace(/^Salesman order\s*/, '').replace(/\s{2,}/g, ' ').trim();
+  return t;
 }
 
 // "Bank transfer approved" → "Bank transfer approved — Meezan Bank": the account

@@ -10,6 +10,8 @@
 const { pgrestGet, pgrestPost, pgrestPatch, pgrestDelete } = require('../utils/directQuery');
 
 const METHOD = 'cash_order';
+// "… Dispatch note: deliver after 5 pm [Payment: CASH]" → "deliver after 5 pm"
+const dispatchNoteOf = (notes) => (String(notes || '').match(/Dispatch note: ([^[]+)/) || [])[1]?.trim() || '';
 const pktToday = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
 const recalc = (customerId) => require('./orderLedger.service').recalcCustomerLedger(customerId).catch(() => {});
 
@@ -36,7 +38,7 @@ async function recordCashOrderReceipt(order, { date } = {}) {
     status: 'approved',
     approved_at: new Date().toISOString(),
     recovery_date: day,
-    notes: `Cash order ${order.order_number} — paid in cash with the order (office cash)`,
+    notes: `Cash order ${order.order_number} — paid in cash with the order (office cash)${dispatchNoteOf(order.notes) ? ` · Note: ${dispatchNoteOf(order.notes)}` : ''}`,
   });
   await pgrestPost('ledger_entries', {
     company_id: order.company_id,
