@@ -26,6 +26,9 @@ class _CashCollectionScreenState extends State<CashCollectionScreen> {
   // The salesman's cheques with their office status (pending / cleared /
   // rejected / returned) — listed in the history, not counted in the totals.
   List<Map<String, dynamic>> _cheques = [];
+  // Approved CASH payments collected (by payment date) — what "Collected" counts
+  // for Today / Yesterday / … (All Time uses the server's total, same rule).
+  List<Map<String, dynamic>> _cashCollected = [];
   String _historyRange = 'Today';
 
   @override
@@ -53,6 +56,17 @@ class _CashCollectionScreenState extends State<CashCollectionScreen> {
       }
       if (results[2].data['success'] == true) {
         _bankTransfers = List<Map<String, dynamic>>.from(results[2].data['data'] ?? []);
+      }
+      // Cash collected per day (Collected box for Today / Yesterday / …)
+      try {
+        final tx = await DioClient.instance.get(ApiEndpoints.recoveryTransactionsMe);
+        if (tx.data['success'] == true) {
+          _cashCollected = List<Map<String, dynamic>>.from(tx.data['data'] ?? [])
+              .where((t) => (t['payment_type'] ?? '') == 'cash' && (t['status'] ?? '') == 'approved')
+              .toList();
+        }
+      } catch (e) {
+        debugPrint('Cash collected load error: $e');
       }
       // Separate call so the screen still loads if the cheque list fails
       try {
@@ -135,9 +149,14 @@ class _CashCollectionScreenState extends State<CashCollectionScreen> {
     return combined.where((c) => _inRange(c['date'] as String?)).toList();
   }
 
+  // Cash the salesman collected in the chosen period (approved cash payments by
+  // their payment date). It used to add up deposits / bank transfers instead, so
+  // "Collected" showed 0 on a day with cash payments.
   num get _filteredCollected {
     if (_historyRange == 'All Time') return _totalCollected;
-    return _combinedHistory.where((c) => c['kind'] != 'cheque').fold<num>(0, (s, c) => s + _asNum(c['amount']));
+    return _cashCollected
+        .where((t) => _inRange(t['recovery_date']?.toString()))
+        .fold<num>(0, (s, t) => s + _asNum(t['amount']));
   }
 
   num get _filteredDeposited {
