@@ -73,7 +73,7 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
 
       // Active bank accounts
       pgrestGet('bank_accounts', {
-        select: 'id,account_name,account_number,bank_name,opening_balance',
+        select: 'id,account_name,account_number,bank_name,opening_balance,opening_balance_date,company_id,created_at',
         is_active: 'eq.true',
         ...cfObj,
         order: 'account_name.asc',
@@ -407,29 +407,31 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
       .filter(e => !e.bank_account_id)
       .reduce((s, e) => s + e.amount, 0);
 
-    const bankDetail = (bankAccounts || []).map(b => {
-      if (b.bank_name === 'Cash') {
-        return {
+    // Bank detail = each account's REAL ledger (same as the Bank page): money in /
+    // out on this date and the balance at the end of it — including Direct
+    // Transfer IN/OUT mirrors, cheques, vendor transfers and petty cash, which the
+    // old simplified formula here missed (DT showed −59 lakh instead of 1.5 lakh).
+    const { accountBalancesAsOf } = require('../controllers/bank.controller');
+    const ledgerBalances = await accountBalancesAsOf(bankAccounts || [], date).catch(() => null);
+    const bankDetail = ledgerBalances
+      ? ledgerBalances.map(({ account: b, day_debit, day_credit, balance }) => ({
           id: b.id,
           account_name: b.account_name,
           bank_name: b.bank_name,
           account_number: b.account_number,
-          day_debit: cashDepositsOnDate,
-          day_credit: cashExpensesOnDate,
-          current_balance: physicalCashInHand,
-        };
-      }
-      const currentBalance = Number(b.opening_balance || 0) + (allTimeInMap[b.id] || 0) - (allTimeOutMap[b.id] || 0);
-      return {
-        id: b.id,
-        account_name: b.account_name,
-        bank_name: b.bank_name,
-        account_number: b.account_number,
-        day_debit: bankInMap[b.id] || 0,
-        day_credit: bankExpMap[b.id] || 0,
-        current_balance: currentBalance,
-      };
-    });
+          day_debit,
+          day_credit,
+          current_balance: balance,
+        }))
+      : (bankAccounts || []).map(b => ({
+          id: b.id, account_name: b.account_name, bank_name: b.bank_name, account_number: b.account_number,
+          day_debit: b.bank_name === 'Cash' ? cashDepositsOnDate : (bankInMap[b.id] || 0),
+          day_credit: b.bank_name === 'Cash' ? cashExpensesOnDate : (bankExpMap[b.id] || 0),
+          current_balance: b.bank_name === 'Cash' ? physicalCashInHand
+            : Number(b.opening_balance || 0) + (allTimeInMap[b.id] || 0) - (allTimeOutMap[b.id] || 0),
+        }));
+    const cashRow = bankDetail.find((b) => b.bank_name === 'Cash');
+    const cashInHandNow = cashRow ? cashRow.current_balance : physicalCashInHand;
 
     return success(res, {
       date,
@@ -444,7 +446,7 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
         total_recovery: totalRecovery,
         total_expenses: totalExpenses,
         net_cash: netCash,
-        cash_in_hand: physicalCashInHand,
+        cash_in_hand: cashInHandNow,
         total_production_bags: totalProdBags,
         total_production_kg: totalProdKg,
         total_sale_bags: totalSaleBags,

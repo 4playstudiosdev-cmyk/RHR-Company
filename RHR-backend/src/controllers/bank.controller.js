@@ -609,6 +609,17 @@ const getBankLedger = async (req, res) => {
     if (req.user.role !== 'super_admin' && account.company_id !== req.user.company_id)
       return error(res, 'Access denied', 403);
 
+    const entries = await buildAccountLedger(account);
+    return success(res, { account, entries });
+  } catch (err) { return error(res, err.message); }
+};
+
+// One account's full ledger (opening, transfers, cheques, expenses, Direct
+// Transfer IN/OUT mirrors, petty cash, cash vendor transfers) with running
+// balances — the single source for the Bank page AND the Daily Report.
+async function buildAccountLedger(account) {
+  {
+    const id = account.id;
     const isCashInHand = account.bank_name === 'Cash' || account.account_name?.toLowerCase().includes('cash in hand');
     const cid = account.company_id;
 
@@ -774,9 +785,34 @@ const getBankLedger = async (req, res) => {
       e.balance = running;
     }
 
-    return success(res, { account, entries });
-  } catch (err) { return error(res, err.message); }
-};
+    return entries;
+  }
+}
+
+// PKT calendar day of a ledger entry date ('YYYY-MM-DD' or a timestamp).
+function entryDay(d) {
+  const str = String(d || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const t = new Date(str);
+  if (isNaN(t)) return str.slice(0, 10);
+  return new Date(t.getTime() + 5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+// Per account, from its real ledger: money in / out ON `date` and the balance at
+// the end of `date` (opening balance always counts). Same numbers as the Bank page.
+async function accountBalancesAsOf(accounts, date) {
+  return Promise.all((accounts || []).map(async (account) => {
+    const entries = await buildAccountLedger(account);
+    let balance = 0, dayIn = 0, dayOut = 0;
+    for (const e of entries) {
+      const day = e.type === 'opening' ? null : entryDay(e.date);
+      if (e.type !== 'opening' && day > date) continue;
+      balance += e.debit - e.credit;
+      if (day === date) { dayIn += e.debit; dayOut += e.credit; }
+    }
+    return { account, day_debit: dayIn, day_credit: dayOut, balance };
+  }));
+}
 
 // GET /api/v1/bank/summary
 // Lightweight all-time balance snapshot for the Dashboard widget:
@@ -791,7 +827,7 @@ const getBankSummary = async (req, res) => {
 
     const [accounts, pettyCashClose, cashExp, allTransfers, allCheques, allBankExp] = await Promise.all([
       pgrestGet('bank_accounts', {
-        select: 'id,account_name,bank_name,account_number,opening_balance',
+        select: 'id,account_name,bank_name,account_number,opening_balance,opening_balance_date,company_id,created_at',
         is_active: 'eq.true',
         ...cfObj,
         order: 'account_name.asc',
@@ -884,13 +920,21 @@ const getBankSummary = async (req, res) => {
         : Number(a.opening_balance || 0) + (inMap[a.id] || 0) - (outMap[a.id] || 0),
     }));
 
+    // Final word: each account's real ledger (same as the Bank page / Daily Report).
+    try {
+      const real = await Promise.all((accounts || []).map((a) => buildAccountLedger(a).then((en) => (en.length ? en[en.length - 1].balance : Number(a.opening_balance || 0)))));
+      accountsWithBalance.forEach((a, i) => { a.current_balance = real[i]; });
+    } catch (_) { /* keep the quick figures */ }
+    const cashRowReal = accountsWithBalance.find((a) => a.bank_name === 'Cash' || a.account_name?.toLowerCase().includes('cash in hand'));
+    const cashInHandReal = cashRowReal ? cashRowReal.current_balance : cashInHand;
+
     const totalBank = accountsWithBalance.reduce((s, a) => s + a.current_balance, 0);
 
     return success(res, {
-      cash_in_hand: cashInHand,
+      cash_in_hand: cashInHandReal,
       accounts: accountsWithBalance,
       total_bank: totalBank,
-      grand_total: cashInHand + totalBank,
+      grand_total: cashInHandReal + totalBank,
     });
   } catch (err) { return error(res, err.message); }
 };
@@ -1068,4 +1112,4 @@ const deleteBankAccount = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
-module.exports = { getBankAccounts, createBankAccount, updateBankAccount, deleteBankAccount, getBankTransactions, updateOpeningBalance, getBankLedger, getMergedBankLedger, getBankSummary };
+module.exports = { getBankAccounts, createBankAccount, updateBankAccount, deleteBankAccount, getBankTransactions, updateOpeningBalance, getBankLedger, getMergedBankLedger, getBankSummary, buildAccountLedger, accountBalancesAsOf };
