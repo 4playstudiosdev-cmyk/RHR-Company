@@ -68,7 +68,7 @@ function buildWeekSeries(orders) {
   return days.map((d) => ({ ...d, pct: Math.max((d.total / max) * 100, d.total > 0 ? 6 : 2) }));
 }
 
-export default function Dashboard({ user, setPage, onViewLedger, onQuickAction }) {
+export default function Dashboard({ user, setPage, onViewLedger, onQuickAction, onNavigate }) {
   // Dashboard predates the CityFilter convention used elsewhere (which
   // defaults super_admin to Karachi) — it always showed every branch
   // combined, so it keeps that as its own default rather than silently
@@ -224,7 +224,7 @@ export default function Dashboard({ user, setPage, onViewLedger, onQuickAction }
         />
       </div>
 
-      <TodayKpis companyId={companyId} from={dateFrom} to={dateTo} />
+      <TodayKpis companyId={companyId} from={dateFrom} to={dateTo} onNavigate={onNavigate} cityValue={selectedCity} />
 
       <BankBalanceSummary companyId={companyId} setPage={setPage} />
 

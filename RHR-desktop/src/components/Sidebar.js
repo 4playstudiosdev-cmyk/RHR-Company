@@ -5,7 +5,7 @@ import {
   Gauge, Boxes, ClipboardList, FileBarChart2, ChevronDown, ChevronLeft, ChevronRight, X,
   PackageCheck, ArrowLeftRight, PackageSearch, Landmark, Receipt, Store, RotateCcw,
   HandCoins, Car, CalendarCheck, WalletCards, LayoutPanelTop, Trash2, HardHat, Truck,
-  Image as ImageIcon, MessageCircle, Footprints, Smartphone, TrendingUp
+  Image as ImageIcon, MessageCircle, Footprints, Smartphone, TrendingUp, ReceiptText
 } from 'lucide-react';
 import api, { hasPermission } from '../services/api';
 import { PENDING_RING, PENDING_BADGE } from '../utils/pending';
@@ -46,6 +46,7 @@ const NAV_ITEMS = [
   { key: 'cash-ledger', label: 'Cash Ledger', icon: BookOpen, requiredPermission: 'can_view_payments' },
   { key: 'ledger', label: 'Ledger', icon: BookOpen, requiredPermission: 'ledger' },
   { key: 'vendor-ledger', label: 'Vendor Ledgers', icon: Store, requiredPermission: 'ledger' },
+  { key: 'outstanding', label: 'Outstanding', icon: ReceiptText, requiredPermission: 'ledger' },
   { key: 'daily-report', label: 'Daily Report', icon: FileText, requiredPermission: 'can_export_reports' },
   { key: 'market-difference', label: 'Market Difference', icon: TrendingUp, requiredPermission: 'can_export_reports' },
   { key: 'reports', label: 'Sales Report', icon: FileSpreadsheet, requiredPermission: 'can_export_reports' },
@@ -126,7 +127,7 @@ const GROUPS = [
   },
   {
     key: 'finance', label: 'Finance & Accounts', icon: Wallet,
-    children: ['cash-report', 'cash-closing', 'cash-ledger', 'ledger', 'vendor-ledger', 'payments', 'bank', 'expenses']
+    children: ['cash-report', 'cash-closing', 'cash-ledger', 'ledger', 'vendor-ledger', 'outstanding', 'payments', 'bank', 'expenses']
   },
   {
     key: 'hr', label: 'HR & Administration', icon: Briefcase,

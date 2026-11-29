@@ -96,9 +96,14 @@ function PeriodSelect({ value, onChange }) {
 }
 
 // ── Today at a glance ─────────────────────────────────────────────────────
-function Kpi({ label, value, sub, subTone = 'text-gray-400', icon: Icon, tone }) {
+function Kpi({ label, value, sub, subTone = 'text-gray-400', icon: Icon, tone, onClick, hint }) {
   return (
-    <div className="bg-white rounded-2xl shadow-card border border-gray-100 p-5">
+    <div
+      className={`bg-white rounded-2xl shadow-card border border-gray-100 p-5 ${onClick ? 'cursor-pointer hover:border-navy/40 hover:shadow-lg transition-all' : ''}`}
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      title={hint}
+    >
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">{label}</p>
         <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${tone}`}><Icon size={16} /></span>
@@ -109,7 +114,7 @@ function Kpi({ label, value, sub, subTone = 'text-gray-400', icon: Icon, tone })
   );
 }
 
-export function TodayKpis({ companyId, from, to }) {
+export function TodayKpis({ companyId, from, to, onNavigate, cityValue }) {
   // Follows the Dashboard's date filter (default today). Sales = DELIVERED
   // orders on their order date — the same as the Daily Report.
   const range = from && to ? { from, to } : {};
@@ -120,13 +125,24 @@ export function TodayKpis({ companyId, from, to }) {
   const isToday = !data.from || (data.from === data.today && data.to === data.today);
   const one = data.from === data.to;
   const periodLabel = isToday ? "Today's" : one ? data.from : `${data.from} → ${data.to}`;
+  // Each card opens the page its number comes from.
+  const go = (page, tab) => (onNavigate ? () => onNavigate(page, tab) : undefined);
+  const city = cityValue || companyId || undefined;
+  const monthStart = `${String(data.today).slice(0, 7)}-01`;
+  const salesTab = isToday ? { tab: 'delivered', date: 'today', city } : { tab: 'delivered', date: 'custom', from: data.from, to: data.to, city };
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6 gap-4">
-      <Kpi label={isToday ? "Today's Sales" : `Sales · ${periodLabel}`} value={pkr(data.sales_today)} sub={`${data.orders_today} delivered order${data.orders_today === 1 ? '' : 's'}`} subTone="text-emerald-600" icon={ShoppingCart} tone="bg-navy-chip text-navy" />
-      <Kpi label={isToday ? "Today's Recovery" : `Recovery · ${periodLabel}`} value={pkr(data.recovery_today)} sub={`Expense: ${pkr(data.expense_today)}`} icon={HandCoins} tone="bg-emerald-50 text-emerald-600" />
-      <Kpi label="Outstanding (Dealers)" value={pkr(data.outstanding)} sub={`${data.pending_orders} order${data.pending_orders === 1 ? '' : 's'} pending`} icon={ReceiptText} tone="bg-orange/10 text-orange" />
-      <Kpi label="Bank + Cash" value={pkr(data.bank_cash)} sub={`Cash ${pkr(data.cash)} · Bank ${pkr(data.bank)}`} icon={Landmark} tone="bg-navy-chip text-navy" />
+      <Kpi label={isToday ? "Today's Sales" : `Sales · ${periodLabel}`} value={pkr(data.sales_today)} sub={`${data.orders_today} delivered order${data.orders_today === 1 ? '' : 's'}`} subTone="text-emerald-600" icon={ShoppingCart} tone="bg-navy-chip text-navy"
+        onClick={go('orders', salesTab)} hint="Open the delivered orders" />
+      <Kpi label={isToday ? "Today's Recovery" : `Recovery · ${periodLabel}`} value={pkr(data.recovery_today)} sub={`Expense: ${pkr(data.expense_today)}`} icon={HandCoins} tone="bg-emerald-50 text-emerald-600"
+        onClick={go('recovery', 'history')} hint="Open Salesman Recovery → History" />
+      <Kpi label="Outstanding (Dealers)" value={pkr(data.outstanding)} sub={`${data.pending_orders} order${data.pending_orders === 1 ? '' : 's'} pending`} icon={ReceiptText} tone="bg-orange/10 text-orange"
+        onClick={go('outstanding', { city })} hint="Open Outstanding — who owes how much" />
+      <Kpi label="Bank + Cash" value={pkr(data.bank_cash)} sub={`Cash ${pkr(data.cash)} · Bank ${pkr(data.bank)}`} icon={Landmark} tone="bg-navy-chip text-navy"
+        onClick={go('bank')} hint="Open Bank" />
       <Kpi
+        onClick={go('orders', { tab: 'delivered', date: 'custom', from: monthStart, to: data.today, city })}
+        hint="Open this month's delivered orders"
         label="New Sales"
         value={pkr(data.sales_this_month)}
         sub={data.sales_change_pct == null ? 'This month · no sales last month' : `${up ? '▲' : '▼'} ${Math.abs(data.sales_change_pct)}% vs last month`}
@@ -134,7 +150,8 @@ export function TodayKpis({ companyId, from, to }) {
         icon={up || data.sales_change_pct == null ? TrendingUp : TrendingDown}
         tone="bg-emerald-50 text-emerald-600"
       />
-      <Kpi label="New Clients" value={num(data.new_clients)} sub="New dealers this month" icon={UserPlus} tone="bg-orange/10 text-orange" />
+      <Kpi label="New Clients" value={num(data.new_clients)} sub="New dealers this month" icon={UserPlus} tone="bg-orange/10 text-orange"
+        onClick={go('customers')} hint="Open Customers" />
     </div>
   );
 }

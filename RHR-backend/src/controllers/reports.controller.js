@@ -11,22 +11,45 @@ const { pgrestGetRaw } = require('../utils/directQuery');
 const getOutstanding = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
-    let custQuery = supabaseAdmin
-      .from('users')
-      .select('id, full_name, phone, shop_name')
-      .eq('role', 'customer')
-      .eq('is_approved', true);
-    if (companyId) custQuery = custQuery.eq('company_id', companyId);
-    const { data: customers } = await custQuery;
-
-    // Outstanding = sum of each ledger (same as the Ledger page).
-    const balMap = await customerBalances((customers || []).map((c) => c.id));
-    const rows = (customers || []).map((c) => ({
+    const cq = companyId ? `&company_id=eq.${companyId}` : '';
+    // paged — a branch can have more than 1000 customers / ledger lines
+    const fetchAll = async (path) => {
+      const out = [];
+      for (let o = 0; ; o += 1000) {
+        const page = await pgrestGetRaw(`${path}&limit=1000&offset=${o}`).catch(() => []);
+        out.push(...(page || []));
+        if (!page || page.length < 1000) break;
+      }
+      return out;
+    };
+    const customers = await fetchAll(
+      `users?select=id,full_name,phone,shop_name,city,area,credit_limit,salesman_id,company_id&role=eq.customer&is_approved=eq.true${cq}&order=id.asc`
+    );
+    const ids = customers.map((c) => c.id);
+    const [balMap, salesmen, credits] = await Promise.all([
+      // Outstanding = sum of each ledger (same as the Ledger page).
+      customerBalances(ids),
+      fetchAll(`salesmen?select=id,full_name${cq}&order=id.asc`),
+      // last money received per customer (newest credit line)
+      fetchAll(`ledger_entries?select=customer_id,amount,created_at&entry_type=eq.credit&reference_type=in.(recovery,payment,delivery)${cq}&order=created_at.desc`),
+    ]);
+    const sn = Object.fromEntries((salesmen || []).map((s) => [s.id, s.full_name]));
+    const lastPay = {};
+    for (const c of credits) if (!lastPay[c.customer_id]) lastPay[c.customer_id] = c;
+    const rows = customers.map((c) => ({
       customer_id: c.id,
       full_name:   c.full_name,
       shop_name:   c.shop_name || null,
       phone:       c.phone,
-      outstanding: balMap[c.id] || 0
+      city:        c.city || null,
+      area:        c.area || null,
+      company_id:  c.company_id,
+      salesman:    sn[c.salesman_id] || null,
+      salesman_id: c.salesman_id || null,
+      credit_limit: c.credit_limit != null ? Number(c.credit_limit) : null,
+      last_payment_at: lastPay[c.id]?.created_at || null,
+      last_payment_amount: lastPay[c.id] ? Number(lastPay[c.id].amount) : null,
+      outstanding: Math.round((balMap[c.id] || 0) * 100) / 100,
     }));
 
     rows.sort((a, b) => b.outstanding - a.outstanding);

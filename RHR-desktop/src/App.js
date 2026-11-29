@@ -54,6 +54,7 @@ import DeletedItems from './pages/DeletedItems';
 import ManufacturingEmployees from './pages/ManufacturingEmployees';
 import Promotions from './pages/Promotions';
 import WhatsappBroadcast from './pages/WhatsappBroadcast';
+import Outstanding from './pages/Outstanding';
 
 const PAGES = {
   dashboard: Dashboard,
@@ -74,6 +75,7 @@ const PAGES = {
   expenses: Expenses,
   ledger: Ledger,
   'vendor-ledger': VendorLedger,
+  outstanding: Outstanding,
   'cash-closing': CashClosing,
   'cash-report': CashReport,
   'cash-ledger': CashLedger,
@@ -138,7 +140,8 @@ const PAGE_ACCESS = {
   'opening-balances': { requiredRole: 'super_admin' },
   'whatsapp-broadcast': { requiredRole: 'super_admin' },
   promotions: { requiredPermission: 'promotions' },
-  'vendor-ledger': { requiredPermission: 'ledger' }
+  'vendor-ledger': { requiredPermission: 'ledger' },
+  outstanding: { requiredPermission: 'ledger' }
 };
 
 const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000; // 8 hours
