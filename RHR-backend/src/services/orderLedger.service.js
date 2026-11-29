@@ -73,7 +73,11 @@ async function recalcCustomerLedger(customerId) {
 // balances. No reversal entry is left behind — the order disappears from the ledger
 // completely. Returns the net amount that was removed (0 if nothing was there).
 async function deleteOrderLedgerEntries(order) {
+  // a cash order also has its "cash received" line — it goes with the order
+  const cashLines = await pgrestGet('ledger_entries', { select: 'id', reference_type: 'eq.delivery', reference_id: `eq.${order.id}` }).catch(() => []);
+  for (const l of cashLines || []) await pgrestDelete('ledger_entries', { id: `eq.${l.id}` });
   const net = await orderLedgerNet(order.id);
+  if (net === 0 && cashLines?.length) { await recalcCustomerLedger(order.customer_id); return 0; }
   if (net === 0) return 0;
   await pgrestDelete('ledger_entries', {
     reference_type: 'eq.order',

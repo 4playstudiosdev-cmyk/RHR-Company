@@ -208,3 +208,11 @@ html.dark .leaflet-popup-content span[style*='#555'] { color: #9ca6bc !important
 html.dark .leaflet-bar a { background-color: #1c2438; color: #e3e8f2; border-color: #2f3a55; }
 html.dark .leaflet-control-attribution { background: rgba(14, 19, 32, 0.8) !important; color: #9ca6bc; }
 html.dark .leaflet-control-attribution a { color: #9fbcff; }
+
+/* Notification bell (dark): pending items and unread alerts — the light pink
+   backgrounds stayed light on the dark panel and looked washed-out grey. */
+html.dark .bg-red-50\/60 { background-color: rgba(239, 68, 68, 0.10); }
+html.dark .bg-red-50\/40 { background-color: rgba(239, 68, 68, 0.08); }
+html.dark .border-red-100 { border-color: rgba(239, 68, 68, 0.25); }
+html.dark .divide-gray-50 > :not([hidden]) ~ :not([hidden]) { border-color: #263049; }
+html.dark .border-l-red-500 { border-left-color: #ef4444; }

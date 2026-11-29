@@ -391,6 +391,33 @@ function isValidTransition(from, to) {
 // popup). driver_id/car_number are a phase20 addition on orders — the
 // update falls back to plain status-only if that migration hasn't run
 // yet, so advancing status still works either way.
+// ── Cash / Credit order (chosen at dispatch) ────────────────────────────────
+// Stored in orders.payment_mode (sql/phase84). Until that column exists it is
+// kept as a "[Payment: CASH]" tag in the order notes, so it works either way.
+const CASH_TAG = '[Payment: CASH]';
+async function setPaymentMode(orderId, mode) {
+  try {
+    await pgrestPatch('orders', { id: `eq.${orderId}` }, { payment_mode: mode });
+    return;
+  } catch (_) { /* column not added yet — use the notes tag */ }
+  try {
+    const o = (await pgrestGet('orders', { select: 'notes', id: `eq.${orderId}` }))?.[0];
+    const clean = String(o?.notes || '').replace(CASH_TAG, '').trim();
+    const notes = mode === 'cash' ? `${clean}${clean ? ' ' : ''}${CASH_TAG}` : clean;
+    await pgrestPatch('orders', { id: `eq.${orderId}` }, { notes });
+  } catch (e) { console.error('payment mode not saved:', e.message); }
+}
+async function isCashOrder(orderId) {
+  try {
+    const o = (await pgrestGet('orders', { select: 'payment_mode,notes', id: `eq.${orderId}` }))?.[0];
+    if (o?.payment_mode) return o.payment_mode === 'cash';
+    return String(o?.notes || '').includes(CASH_TAG);
+  } catch (_) {
+    const o = (await pgrestGet('orders', { select: 'notes', id: `eq.${orderId}` }).catch(() => []))?.[0];
+    return String(o?.notes || '').includes(CASH_TAG);
+  }
+}
+
 async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
   const validStatuses = ['confirmed', 'preparing', 'dispatched', 'delivered', 'undelivered', 'cancelled'];
   if (!validStatuses.includes(status))
@@ -402,7 +429,7 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
   if (!isValidTransition(existingRows[0].status, status))
     throw new Error(`Cannot move an order from "${existingRows[0].status}" to "${status}"`);
 
-  const { driverId, carNumber, deliveryAddress, deliveredBags, returnedBags, deliveryNotes, priority, amountCollected, collectingDriverId, cancellationReason } = dispatchInfo;
+  const { driverId, carNumber, deliveryAddress, deliveredBags, returnedBags, deliveryNotes, priority, amountCollected, collectingDriverId, cancellationReason, paymentMode } = dispatchInfo;
   if (driverId) {
     const drivers = await pgrestGet('drivers', {
       select: 'id',
@@ -441,6 +468,11 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
     updated = rows?.[0];
   }
   if (!updated) throw new Error('Order updated but failed to fetch result');
+
+  // Cash / Credit chosen when dispatching (decides what happens on delivery).
+  if (status === 'dispatched' && (paymentMode === 'cash' || paymentMode === 'credit')) {
+    await setPaymentMode(id, paymentMode);
+  }
 
   // Auto-generate invoice when order is confirmed
   if (status === 'confirmed') {
@@ -510,6 +542,35 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
       }
     } catch (err) {
       console.error(`Ledger debit for delivered order ${id} failed:`, err.message);
+    }
+
+    // CASH order (chosen at dispatch): the customer has paid, so on delivery the
+    // ledger gets the order billed (above) AND the same amount received — net 0.
+    // A CREDIT order is only billed; the salesman recovers it later.
+    // (If the driver entered the cash he collected, the block below records that
+    // instead, so it is never received twice.)
+    if (!(amountCollected != null && Number(amountCollected) > 0) && await isCashOrder(id)) {
+      try {
+        const already = await pgrestGet('ledger_entries', {
+          select: 'id', reference_type: 'eq.delivery', reference_id: `eq.${id}`, entry_type: 'eq.credit',
+        }).catch(() => []);
+        if (!already?.length && Number(updated.total_amount) > 0) {
+          await pgrestPost('ledger_entries', {
+            company_id: updated.company_id,
+            customer_id: updated.customer_id,
+            entry_type: 'credit',
+            amount: Number(updated.total_amount),
+            running_balance: 0, // set by the recalc below
+            description: `Cash received with order ${updated.order_number} (cash order)`,
+            reference_type: 'delivery',
+            reference_id: id,
+            created_by: null,
+          });
+          await recalcCustomerLedger(updated.customer_id);
+        }
+      } catch (err) {
+        console.error(`Cash-order receipt for delivered order ${id} failed:`, err.message);
+      }
     }
 
     // Cash-on-delivery collected at the door — credits the customer's

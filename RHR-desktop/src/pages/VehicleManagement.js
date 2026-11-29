@@ -2,11 +2,12 @@ import { PENDING_RING, PENDING_BADGE } from '../utils/pending';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Car, BarChart3, Plus, Download, User, Trash2, Route,
-  AlertTriangle, Wrench, Activity, Wallet, UserCheck
+  AlertTriangle, Wrench, Activity, Wallet, UserCheck, Search, X
 } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
 import PageHeader from '../components/PageHeader';
 import Button from '../components/Button';
+import SearchSelect from '../components/SearchSelect';
 import Modal from '../components/Modal';
 import EmptyState from '../components/EmptyState';
 import { SkeletonTable } from '../components/Skeleton';
@@ -123,6 +124,7 @@ export default function VehicleManagement() {
   const [editingVehicle, setEditingVehicle] = useState(null);
   const [savingEditVehicle, setSavingEditVehicle] = useState(false);
   const [editingDriver, setEditingDriver] = useState(null);
+  const [driverSearch, setDriverSearch] = useState('');
   const [savingEditDriver, setSavingEditDriver] = useState(false);
   const [driverSubTab, setDriverSubTab] = useState('pending');
   const [pendingDrivers, setPendingDrivers] = useState([]);
@@ -593,6 +595,15 @@ export default function VehicleManagement() {
     return ex && (ex.hasReadingToday || ex.hasFuelToday);
   }).length;
   const maintenanceDueCount = vehicles.filter((v) => getMaintenanceInfo(v, vehicleExtras[v.id]).level === 'red').length;
+
+  // Searchable lists: vehicles for the pickers, drivers filtered by the search box
+  const vehicleOptions = vehicles.map((v) => ({ value: v.id, label: `${v.name} (${v.plate_number})`, sub: v.type || null }));
+  const driverQuery = driverSearch.trim().toLowerCase();
+  const filteredDrivers = !driverQuery ? drivers : drivers.filter((d) => {
+    const veh = vehicles.find((v) => v.id === d.vehicle_id);
+    const hay = [d.full_name, d.car_number, d.phone, veh?.name, veh?.plate_number].filter(Boolean).join(' ').toLowerCase();
+    return driverQuery.split(/\s+/).every((w) => hay.includes(w));
+  });
 
   return (
     <div className="p-6">
@@ -1170,9 +1181,25 @@ export default function VehicleManagement() {
               </button>
             </div>
             {driverSubTab === 'all' && (
-              <Button variant="accent" onClick={() => setShowAddDriver(true)} className="flex items-center gap-2">
-                <Plus size={15} /> Add Driver
-              </Button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* search drivers by name, car number, phone or vehicle */}
+                <div className="flex items-center gap-2 border border-gray-300 rounded-lg px-3 py-2 bg-white w-72 max-w-full focus-within:ring-2 focus-within:ring-navy">
+                  <Search size={15} className="text-gray-400" />
+                  <input
+                    type="text"
+                    value={driverSearch}
+                    onChange={(e) => setDriverSearch(e.target.value)}
+                    placeholder="Search driver name or car number…"
+                    className="flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-800 placeholder-gray-400"
+                  />
+                  {driverSearch && (
+                    <button type="button" onClick={() => setDriverSearch('')} className="text-gray-400 hover:text-gray-700"><X size={14} /></button>
+                  )}
+                </div>
+                <Button variant="accent" onClick={() => setShowAddDriver(true)} className="flex items-center gap-2">
+                  <Plus size={15} /> Add Driver
+                </Button>
+              </div>
             )}
           </div>
 
@@ -1282,16 +1309,14 @@ export default function VehicleManagement() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">Vehicle (optional)</label>
-                  <select
+                  <SearchSelect
                     value={driverForm.vehicle_id}
                     onChange={(e) => setDriverForm({ ...driverForm, vehicle_id: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy bg-white"
-                  >
-                    <option value="">— None —</option>
-                    {vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>{v.name} ({v.plate_number})</option>
-                    ))}
-                  </select>
+                    options={vehicleOptions}
+                    emptyLabel="— None —"
+                    placeholder="Search vehicle / number plate…"
+                    noun="vehicles"
+                  />
                 </div>
               </div>
               <div className="flex justify-end gap-3 pt-2">
@@ -1321,22 +1346,25 @@ export default function VehicleManagement() {
                     </tr>
                   </thead>
                   <tbody>
-                    {drivers.map((d, i) => (
+                    {filteredDrivers.length === 0 && (
+                      <tr><td colSpan={6} className="px-6 py-6 text-center text-sm text-gray-400">No driver matches “{driverSearch}”</td></tr>
+                    )}
+                    {filteredDrivers.map((d, i) => (
                       <tr key={d.id} className={`border-b border-gray-50 last:border-0 ${i % 2 === 1 ? 'bg-gray-50/40' : ''}`}>
                         <td className="px-6 py-3.5 font-medium text-navy">{d.full_name}</td>
                         <td className="px-6 py-3.5 text-gray-600">{d.phone || '—'}</td>
                         <td className="px-6 py-3.5 text-gray-600">{d.car_number || '—'}</td>
                         <td className="px-6 py-3.5">
-                          <select
+                          <SearchSelect
+                            size="sm"
+                            className="w-44"
                             value={d.vehicle_id || ''}
                             onChange={(e) => handleAssignDriverVehicle(d.id, e.target.value)}
-                            className="border border-gray-200 rounded-md px-1.5 py-1 text-[11px] text-gray-600 focus:outline-none focus:ring-1 focus:ring-navy-chip focus:border-navy bg-white cursor-pointer max-w-[150px]"
-                          >
-                            <option value="">— None —</option>
-                            {vehicles.map((v) => (
-                              <option key={v.id} value={v.id}>{v.name} ({v.plate_number})</option>
-                            ))}
-                          </select>
+                            options={vehicleOptions}
+                            emptyLabel="— None —"
+                            placeholder="Search vehicle…"
+                            noun="vehicles"
+                          />
                         </td>
                         <td className="px-6 py-3.5">
                           <span

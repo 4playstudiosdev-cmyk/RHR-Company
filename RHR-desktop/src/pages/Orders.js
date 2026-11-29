@@ -9,6 +9,7 @@ import { SkeletonTable } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
 import Modal from '../components/Modal';
 import ActivityLog from '../components/ActivityLog';
+import SearchSelect from '../components/SearchSelect';
 import Button from '../components/Button';
 import CityFilter from '../components/CityFilter';
 import { fetchAllCities } from '../utils/multiCityFetch';
@@ -141,7 +142,7 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
 
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [dispatchingOrder, setDispatchingOrder] = useState(null);
-  const [dispatchForm, setDispatchForm] = useState({ driver_id: '', car_number: '', delivery_address: '', priority: 'normal' });
+  const [dispatchForm, setDispatchForm] = useState({ driver_id: '', car_number: '', delivery_address: '', priority: 'normal', payment_mode: 'credit' });
   const [driversList, setDriversList] = useState([]);
   const [dispatching, setDispatching] = useState(false);
 
@@ -468,7 +469,7 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
 
   const openDispatchModal = async (order) => {
     setDispatchingOrder(order);
-    setDispatchForm({ driver_id: '', car_number: '', delivery_address: order.delivery_address || '', priority: 'normal' });
+    setDispatchForm({ driver_id: '', car_number: '', delivery_address: order.delivery_address || '', priority: 'normal', payment_mode: 'credit' });
     setShowDispatchModal(true);
     if (driversList.length === 0) {
       try {
@@ -495,7 +496,8 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
         driver_id: dispatchForm.driver_id,
         car_number: dispatchForm.car_number,
         delivery_address: dispatchForm.delivery_address,
-        priority: dispatchForm.priority
+        priority: dispatchForm.priority,
+        payment_mode: dispatchForm.payment_mode,
       });
       // Show the chosen driver / vehicle on the row right away (was "—" until refresh)
       const chosenDriver = driversList.find((d) => d.id === dispatchForm.driver_id);
@@ -1668,16 +1670,13 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
           <div className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Select Driver *</label>
-              <select
+              <SearchSelect
                 value={dispatchForm.driver_id}
                 onChange={(e) => handleDriverSelect(e.target.value)}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy bg-white"
-              >
-                <option value="">-- Select Driver --</option>
-                {driversList.map((d) => (
-                  <option key={d.id} value={d.id}>{d.full_name}{d.car_number ? ` — ${d.car_number}` : ''}</option>
-                ))}
-              </select>
+                options={driversList.map((d) => ({ value: d.id, label: `${d.full_name}${d.car_number ? ` — ${d.car_number}` : ''}`, sub: d.phone || null }))}
+                placeholder="Search driver name or car number…"
+                noun="drivers"
+              />
               {driversList.length === 0 && (
                 <p className="text-xs text-gray-400 mt-1">No drivers in this branch — add one under Drivers first.</p>
               )}
@@ -1727,6 +1726,35 @@ export default function Orders({ initialOrderNumber, autoOpenCreate, onGlobalCom
                   Urgent
                 </button>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Payment</label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDispatchForm({ ...dispatchForm, payment_mode: 'cash' })}
+                  className={`flex-1 px-3 py-2.5 rounded-lg text-sm font-semibold border transition-colors ${
+                    dispatchForm.payment_mode === 'cash' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-600 border-gray-300'
+                  }`}
+                >
+                  Cash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDispatchForm({ ...dispatchForm, payment_mode: 'credit' })}
+                  className={`flex-1 px-3 py-2.5 rounded-lg text-sm font-semibold border transition-colors ${
+                    dispatchForm.payment_mode === 'credit' ? 'bg-navy text-white border-navy' : 'bg-white text-gray-600 border-gray-300'
+                  }`}
+                >
+                  Credit
+                </button>
+              </div>
+              <p className="text-xs text-gray-500 mt-1.5">
+                {dispatchForm.payment_mode === 'cash'
+                  ? 'Cash: customer has paid — when delivered, the ledger shows the order billed and the same amount received.'
+                  : 'Credit: when delivered, the order is billed to the customer; the salesman recovers it later.'}
+              </p>
             </div>
 
             <div className="flex justify-end gap-3 pt-2">

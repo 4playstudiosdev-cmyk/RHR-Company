@@ -146,7 +146,7 @@ export default function NotificationBell({ setPage, onViewOrderNumber, onNavigat
   return (
     <div className="fixed bottom-6 right-6 z-40" ref={containerRef}>
       {open && (
-        <div className="absolute bottom-16 right-0 w-96 bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
+        <div className="absolute bottom-16 right-0 w-96 max-w-[calc(100vw-1.5rem)] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
           <div className="flex items-center justify-between gap-2 px-4 py-3 bg-navy">
             <div className="flex items-center gap-2 min-w-0">
               <BellRing size={18} className="text-white flex-shrink-0" />
