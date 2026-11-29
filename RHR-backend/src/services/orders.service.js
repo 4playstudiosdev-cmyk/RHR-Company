@@ -410,7 +410,7 @@ async function setPaymentMode(orderId, mode) {
 async function addDispatchNote(orderId, note) {
   try {
     const o = (await pgrestGet('orders', { select: 'notes', id: `eq.${orderId}` }))?.[0];
-    const base = String(o?.notes || '').replace(/s*Dispatch note: [^[]*/g, '').trim();
+    const base = String(o?.notes || '').replace(/\s*Dispatch note: [^[]*/g, '').trim();
     await pgrestPatch('orders', { id: `eq.${orderId}` }, { notes: `${base}${base ? ' ' : ''}Dispatch note: ${note}` });
   } catch (e) { console.error('dispatch note not saved:', e.message); }
 }
