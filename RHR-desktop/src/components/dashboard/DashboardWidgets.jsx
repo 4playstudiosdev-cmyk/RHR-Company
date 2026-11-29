@@ -109,15 +109,21 @@ function Kpi({ label, value, sub, subTone = 'text-gray-400', icon: Icon, tone })
   );
 }
 
-export function TodayKpis({ companyId }) {
-  const { data, loading, error } = useDash('summary', scope(companyId), '');
+export function TodayKpis({ companyId, from, to }) {
+  // Follows the Dashboard's date filter (default today). Sales = DELIVERED
+  // orders on their order date — the same as the Daily Report.
+  const range = from && to ? { from, to } : {};
+  const { data, loading, error } = useDash('summary', { ...scope(companyId), ...range }, '');
   if (loading) return <div className="grid grid-cols-2 xl:grid-cols-6 gap-4"><Loading rows={1} /><Loading rows={1} /><Loading rows={1} /></div>;
   if (error) return <ErrorNote message={error} />;
   const up = data.sales_change_pct != null && data.sales_change_pct >= 0;
+  const isToday = !data.from || (data.from === data.today && data.to === data.today);
+  const one = data.from === data.to;
+  const periodLabel = isToday ? "Today's" : one ? data.from : `${data.from} → ${data.to}`;
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6 gap-4">
-      <Kpi label="Today's Sales" value={pkr(data.sales_today)} sub={`${data.orders_today} order${data.orders_today === 1 ? '' : 's'} today`} subTone="text-emerald-600" icon={ShoppingCart} tone="bg-navy-chip text-navy" />
-      <Kpi label="Today's Recovery" value={pkr(data.recovery_today)} sub={`Expense: ${pkr(data.expense_today)}`} icon={HandCoins} tone="bg-emerald-50 text-emerald-600" />
+      <Kpi label={isToday ? "Today's Sales" : `Sales · ${periodLabel}`} value={pkr(data.sales_today)} sub={`${data.orders_today} delivered order${data.orders_today === 1 ? '' : 's'}`} subTone="text-emerald-600" icon={ShoppingCart} tone="bg-navy-chip text-navy" />
+      <Kpi label={isToday ? "Today's Recovery" : `Recovery · ${periodLabel}`} value={pkr(data.recovery_today)} sub={`Expense: ${pkr(data.expense_today)}`} icon={HandCoins} tone="bg-emerald-50 text-emerald-600" />
       <Kpi label="Outstanding (Dealers)" value={pkr(data.outstanding)} sub={`${data.pending_orders} order${data.pending_orders === 1 ? '' : 's'} pending`} icon={ReceiptText} tone="bg-orange/10 text-orange" />
       <Kpi label="Bank + Cash" value={pkr(data.bank_cash)} sub={`Cash ${pkr(data.cash)} · Bank ${pkr(data.bank)}`} icon={Landmark} tone="bg-navy-chip text-navy" />
       <Kpi

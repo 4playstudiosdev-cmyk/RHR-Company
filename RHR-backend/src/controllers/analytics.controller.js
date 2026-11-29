@@ -191,9 +191,23 @@ const getDashboardStats = async (req, res) => {
       pgrestGet('products', { select: 'id', is_active: 'eq.true', ...companyEq }),
     ]);
 
-    const totalRevenue   = orders?.reduce((s, o) => s + Number(o.total_amount), 0) || 0;
+    // Revenue = DELIVERED orders on their order date — same rule as the Daily
+    // Report and the Dashboard's sales cards (services/sales.service.js).
+    const { deliveredSales } = require('../services/sales.service');
+    const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+    const sales = await deliveredSales({ companyId, from: from || '2000-01-01', to: to || today });
+    const totalRevenue   = sales.total;
     const totalCollected = payments?.reduce((s, p) => s + Number(p.amount), 0) || 0;
-    const outstanding    = totalRevenue - totalCollected;
+    // Outstanding = what dealers owe right now (sum of each ledger, positive
+    // balances) — the same figure as the "Outstanding (Dealers)" card. It used to be
+    // "revenue − payments in the range", which just repeated the revenue.
+    let outstanding = 0;
+    try {
+      const { customerBalances } = require('../services/orderLedger.service');
+      const custs = await pgrestGet('users', { select: 'id', role: 'eq.customer', ...companyEq });
+      const bal = await customerBalances((custs || []).map((c) => c.id));
+      outstanding = Object.values(bal).reduce((s, b) => s + (b > 0 ? b : 0), 0);
+    } catch (_) { outstanding = 0; }
 
     return success(res, {
       totalOrders:    orders?.length || 0,

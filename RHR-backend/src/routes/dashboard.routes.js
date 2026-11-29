@@ -135,19 +135,32 @@ router.get('/summary', authenticate, isAdmin, async (req, res) => {
     const today = resolveToday(req);
     const monthStart = `${today.slice(0, 7)}-01`;
     const lastMonth = periodRange('last_month', today);
+    // The period picked on the Dashboard (defaults to today)
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    const pFrom = isDay(req.query.from) ? req.query.from : today;
+    const pTo = isDay(req.query.to) ? req.query.to : today;
 
-    const [todayOrders, thisMonthOrders, lastMonthOrders, outstandingMap, receiptsToday, allReceipts] = await Promise.all([
-      pgrestGet('orders', { select: 'id,total_amount', status: NOT_SALES, invoice_deleted_at: 'is.null', ...between('created_at', today, today), ...cf }),
-      pgrestGet('orders', { select: 'id,total_amount', status: NOT_SALES, invoice_deleted_at: 'is.null', ...between('created_at', monthStart, today), ...cf }),
-      pgrestGet('orders', { select: 'id,total_amount', status: NOT_SALES, invoice_deleted_at: 'is.null', ...between('created_at', lastMonth.from, lastMonth.to), ...cf }),
+    // Sales = DELIVERED orders on their order date — the Daily Report's rule.
+    const { deliveredSales } = require('../services/sales.service');
+    const companyId = resolveCompanyId(req);
+    const [periodSales, monthSales, lastMonthSales] = await Promise.all([
+      deliveredSales({ companyId, from: pFrom, to: pTo }),
+      deliveredSales({ companyId, from: monthStart, to: today }),
+      deliveredSales({ companyId, from: lastMonth.from, to: lastMonth.to }),
+    ]);
+    const todayOrders = periodSales.orders;
+    const thisMonthOrders = monthSales.orders;
+    const lastMonthOrders = lastMonthSales.orders;
+
+    const [outstandingMap, receiptsToday, allReceipts] = await Promise.all([
       outstandingByCustomer(cf),
-      approvedReceipts(cf, today, today),
+      approvedReceipts(cf, pFrom, pTo),
       approvedReceipts(cf, '2000-01-01', today),
     ]);
     const recentReceipts = allReceipts;
     const [cashClosings, expensesToday, newClients, pendingOrders, products, rawMaterials] = await Promise.all([
       pgrestGet('salesman_cash_closings', { select: 'amount', status: 'eq.approved', ...cf }).catch(() => []),
-      pgrestGet('expenses', { select: 'amount', expense_date: `eq.${today}`, ...cf }).catch(() => []),
+      pgrestGet('expenses', { select: 'amount', and: `(expense_date.gte.${pFrom},expense_date.lte.${pTo})`, ...cf }).catch(() => []),
       pgrestGet('users', { select: 'id', role: 'eq.customer', ...between('created_at', monthStart, today), ...cf }).catch(() => []),
       pgrestGet('orders', { select: 'id', status: 'in.(pending,confirmed)', invoice_deleted_at: 'is.null', ...cf }).catch(() => []),
       pgrestGet('products', { select: 'id,stock_quantity', is_active: 'eq.true', ...cf }).catch(() => []),
@@ -171,7 +184,7 @@ router.get('/summary', authenticate, isAdmin, async (req, res) => {
       (rawMaterials || []).filter((m) => Number(m.min_level) > 0 && Number(m.stock) <= Number(m.min_level)).length;
 
     return success(res, {
-      today,
+      today, from: pFrom, to: pTo,
       sales_today: sum(todayOrders),
       orders_today: (todayOrders || []).length,
       recovery_today: receiptsToday.reduce((s, r) => s + r.amount, 0),

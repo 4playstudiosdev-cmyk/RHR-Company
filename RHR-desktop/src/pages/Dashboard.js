@@ -14,7 +14,8 @@ import {
   TodayKpis, MostSellingProducts, TopClients, OrdersVsStock, WeekCalendar, Reminders, RecentRecoveries, BankBalanceSummary
 } from '../components/dashboard/DashboardWidgets';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+// local (PKT) date, not UTC — the day must not flip at 5 AM
+const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0]; };
 
 const TODAY_LABEL = new Date().toLocaleDateString('en-US', {
   weekday: 'long',
@@ -133,7 +134,7 @@ export default function Dashboard({ user, setPage, onViewLedger, onQuickAction }
       setStats({ ordersInRange: orders.length, pendingOrders });
       setStatusCounts(counts);
       setWeekSeries(buildWeekSeries(allOrders));
-      setRecentOrders(orders.slice(0, 10));
+      setRecentOrders(orders); // every order placed in the selected period
       setPendingCustomers(pendingCustomersRes.data.data || []);
       const allPayments = paymentsRes.data.data || [];
       setPendingPayments(allPayments.filter((p) => p.status === 'pending'));
@@ -223,7 +224,7 @@ export default function Dashboard({ user, setPage, onViewLedger, onQuickAction }
         />
       </div>
 
-      <TodayKpis companyId={companyId} />
+      <TodayKpis companyId={companyId} from={dateFrom} to={dateTo} />
 
       <BankBalanceSummary companyId={companyId} setPage={setPage} />
 
@@ -268,8 +269,8 @@ export default function Dashboard({ user, setPage, onViewLedger, onQuickAction }
             <div className="lg:col-span-8 bg-white rounded-2xl shadow-card border border-gray-100 overflow-hidden flex flex-col">
               <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
                 <div>
-                  <h2 className="font-semibold text-navy">Recent Orders</h2>
-                  <p className="text-xs text-gray-400 mt-0.5">Last 10 orders placed</p>
+                  <h2 className="font-semibold text-navy">Orders {dateFrom === dateTo ? (dateFrom === todayISO() ? 'Today' : `· ${dateFrom}`) : `· ${dateFrom} → ${dateTo}`}</h2>
+                  <p className="text-xs text-gray-400 mt-0.5">{recentOrders.length} order{recentOrders.length === 1 ? '' : 's'} placed in the selected period</p>
                 </div>
                 <button
                   onClick={() => setPage?.('orders')}
@@ -280,9 +281,9 @@ export default function Dashboard({ user, setPage, onViewLedger, onQuickAction }
               </div>
 
               {recentOrders.length === 0 ? (
-                <EmptyState icon={Inbox} title="No orders yet" subtitle="New orders will show up here" />
+                <EmptyState icon={Inbox} title="No orders in this period" subtitle="Orders placed in the selected period show up here" />
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="text-left text-gray-500 bg-gray-50 border-b border-gray-100">
