@@ -492,10 +492,7 @@ export default function Expenses() {
       toast.error(`Select the vehicle for this ${form.category} expense.`);
       return;
     }
-    if (!receiptFile) {
-      toast.error('Add a bill / receipt photo — it is required.');
-      return;
-    }
+    // Bill / receipt photo is optional — the expense saves without one.
     if (!form.description.trim()) {
       toast.error('Description is required.');
       return;
@@ -1231,7 +1228,7 @@ export default function Expenses() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Bill / Receipt Photo *</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Bill / Receipt Photo <span className="text-gray-400 font-normal">(optional)</span></label>
               <input
                 ref={receiptInputRef}
                 type="file"
