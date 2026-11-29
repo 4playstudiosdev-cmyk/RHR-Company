@@ -523,7 +523,7 @@ export function RecentRecoveries({ companyId, setPage }) {
 
 // ── Cash & Bank Balance Summary ───────────────────────────────────────────
 // Shows Cash in Hand (all-time net) + each bank account's current balance.
-export function BankBalanceSummary({ companyId, setPage }) {
+export function BankBalanceSummary({ companyId, setPage, onNavigate }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -551,8 +551,16 @@ export function BankBalanceSummary({ companyId, setPage }) {
 
   const cards = [
     { key: 'cash', label: 'Cash in Hand', sub: 'All cash collected', value: data.cash_in_hand, icon: Banknote, isCash: true },
-    ...(data.accounts || []).map(a => ({ key: a.id, label: a.account_name, sub: a.bank_name, value: a.current_balance, icon: Landmark, isCash: false })),
+    ...(data.accounts || []).map(a => ({ key: a.id, label: a.account_name, sub: a.bank_name, value: a.current_balance, icon: Landmark, isCash: false, account: a })),
   ];
+  // Clicking a card opens THAT account's ledger in its own city on the Bank page.
+  const openCard = (c) => {
+    let acct = c.account;
+    if (!acct && companyId) acct = (data.accounts || []).find((a) => a.company_id === companyId && (a.bank_name === 'Cash' || /cash in hand/i.test(a.account_name || '')));
+    if (onNavigate && acct) onNavigate('bank', { accountId: acct.id, city: acct.company_id });
+    else if (onNavigate) onNavigate('bank', companyId ? { city: companyId } : null);
+    else setPage?.('bank');
+  };
 
   const grandTotal = data.grand_total ?? 0;
 
@@ -576,7 +584,8 @@ export function BankBalanceSummary({ companyId, setPage }) {
           {cards.map(c => (
             <div
               key={c.key}
-              onClick={() => setPage?.('bank')}
+              onClick={() => openCard(c)}
+              title={c.account ? `Open ${c.label} ledger` : 'Open Bank'}
               className="flex-shrink-0 w-40 bg-gray-50 hover:bg-navy-chip/40 border border-gray-100 hover:border-navy/20 rounded-xl p-3.5 cursor-pointer transition-colors"
             >
               <div className={`w-8 h-8 rounded-lg flex items-center justify-center mb-2.5 ${c.isCash ? 'bg-emerald-100 text-emerald-700' : 'bg-navy-chip text-navy'}`}>

@@ -226,7 +226,7 @@ export default function Dashboard({ user, setPage, onViewLedger, onQuickAction, 
 
       <TodayKpis companyId={companyId} from={dateFrom} to={dateTo} onNavigate={onNavigate} cityValue={selectedCity} />
 
-      <BankBalanceSummary companyId={companyId} setPage={setPage} />
+      <BankBalanceSummary companyId={companyId} setPage={setPage} onNavigate={onNavigate} />
 
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">

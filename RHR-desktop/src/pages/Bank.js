@@ -15,7 +15,7 @@ const fmtPKR = (n) => `Rs ${Number(n || 0).toLocaleString()}`;
 const EMPTY_ACCOUNT_FORM = { account_name: '', account_number: '', bank_name: '', branch_name: '', opening_balance: '', opening_balance_date: '' };
 const KARACHI_COMPANY_ID = '1e5962c6-33a7-460b-913e-9e08db46973a';
 
-export default function Bank() {
+export default function Bank({ initialTab, initialTabToken }) {
   const toast = useToast();
   const user = getCurrentUser();
   const defaultCity = user?.role === 'super_admin' ? KARACHI_COMPANY_ID : user?.companyId;
@@ -42,6 +42,14 @@ export default function Bank() {
   const [editForm, setEditForm] = useState({});
   const [editSaving, setEditSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  // Opened from a Dashboard card: switch to that account's city, then open its ledger.
+  const [pendingOpenId, setPendingOpenId] = useState(null);
+  useEffect(() => {
+    if (!initialTab || typeof initialTab !== 'object') return;
+    if (initialTab.city && initialTab.city !== selectedCity) setSelectedCity(initialTab.city);
+    if (initialTab.accountId) setPendingOpenId(initialTab.accountId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab, initialTabToken]);
 
   const openLedger = async (account) => {
     setLedgerAccount(account);
@@ -86,6 +94,14 @@ export default function Bank() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCity]);
+
+  // …and once that city's accounts are loaded, open the account that was clicked.
+  useEffect(() => {
+    if (!pendingOpenId || loading) return;
+    const acct = accounts.find((a) => a.id === pendingOpenId);
+    if (acct) { setPendingOpenId(null); openLedger(acct); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingOpenId, accounts, loading]);
 
   const handleLedgerPdf = async () => {
     if (!ledgerData) return;

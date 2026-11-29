@@ -931,6 +931,7 @@ const getBankSummary = async (req, res) => {
 
     const accountsWithBalance = (accounts || []).map(a => ({
       id: a.id,
+      company_id: a.company_id, // which city — the dashboard opens that city's ledger
       account_name: a.account_name,
       bank_name: a.bank_name,
       account_number: a.account_number,
