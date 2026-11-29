@@ -614,6 +614,15 @@ const getBankLedger = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
+// "Cash received with order … (cash order)" lines of a branch — written when a
+// cash order is delivered (orders.service), linked to the order (reference_id).
+async function cashOrderReceipts(companyId) {
+  if (!companyId) return [];
+  return pgrestGetRaw(
+    `ledger_entries?select=id,amount,created_at,description&reference_type=eq.delivery&reference_id=not.is.null&entry_type=eq.credit&company_id=eq.${companyId}&order=created_at.asc`
+  ).catch(() => []);
+}
+
 // One account's full ledger (opening, transfers, cheques, expenses, Direct
 // Transfer IN/OUT mirrors, petty cash, cash vendor transfers) with running
 // balances — the single source for the Bank page AND the Daily Report.
@@ -654,8 +663,14 @@ async function buildAccountLedger(account) {
         ).catch(() => []),
       ]);
     }
+    // Cash in Hand: money received with CASH orders (chosen at dispatch) comes IN
+    // to the office cash on the day the order is delivered.
+    const cashOrders = isCashInHand ? await cashOrderReceipts(cid) : [];
 
     const entries = [];
+    for (const c of cashOrders) {
+      entries.push({ id: `corder-${c.id}`, date: c.created_at, type: 'cash_order_in', description: c.description, debit: Number(c.amount || 0), credit: 0 });
+    }
 
     // Opening balance (always shown as first entry)
     const openingBal = Number(account.opening_balance || 0);
@@ -1009,6 +1024,13 @@ const getMergedBankLedger = async (req, res) => {
         branch,
         account_name: account.account_name,
       });
+
+      // Cash in Hand: money received with CASH orders
+      if (isCashInHand) {
+        for (const c of await cashOrderReceipts(cid)) {
+          allEntries.push({ id: `corder-${c.id}`, date: c.created_at, type: 'cash_order_in', description: c.description, debit: Number(c.amount || 0), credit: 0, branch, account_name: account.account_name });
+        }
+      }
 
       const vtPairs = payerPairs(transfers, await loadVendorTransfers(cid), expenses, cheques);
       const mirrors = isDirectTransferAccount(account)
