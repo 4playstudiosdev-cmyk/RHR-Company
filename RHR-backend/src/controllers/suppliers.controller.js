@@ -72,6 +72,17 @@ const getSupplierLedger = async (req, res) => {
           if (!who || (e.description || '').includes(who)) return e;
           return { ...e, description: `${e.description} — from ${who}` };
         });
+        // Older Sukkur transfers were also keyed in as a plain vendor "Payment" line;
+        // a still-unmatched transfer of the same amount on the same day names it.
+        entries = entries.map(e => {
+          if (e.reference_type !== 'payment' || e.entry_type !== 'credit' || / — from /.test(e.description || '')) return e;
+          const day = (e.created_at || '').slice(0, 10);
+          const match = pool.find(r => !r.used && Number(r.amount) === Number(e.amount) && (r.recovery_date || '').slice(0, 10) === day);
+          if (!match) return e;
+          match.used = true;
+          const who = match.users?.shop_name || match.users?.full_name;
+          return who ? { ...e, description: `${e.description} — from ${who}` } : e;
+        });
       } catch (_) { /* vendor_id column or join unavailable — leave descriptions as stored */ }
     }
 
@@ -91,7 +102,7 @@ const getSupplierLedger = async (req, res) => {
           if (!chqLines.includes(e)) return e;
           const r = byNo.get(chqNo(e.description));
           const who = r?.users?.shop_name || r?.users?.full_name;
-          if (!who || (e.description || '').includes(who)) return e;
+          if (!who) return e;
           return { ...e, description: `${e.description} — from ${who}${r.salesmen?.full_name ? ` (by ${r.salesmen.full_name})` : ''}` };
         });
       } catch (_) { /* leave descriptions as stored */ }
