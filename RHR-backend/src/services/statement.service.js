@@ -28,7 +28,22 @@ const fmtDate = (ts) => {
 // what the ledger billed. Payments stay one row each with "-" in Rate/Bag/Kg.
 // `itemsByOrderId[orderId] = [{ product_name, quantity, unit_price, subtotal, unit }]`
 // `orderInfo[orderId] = { order_number, invoice_with_tax, invoice_conveyance }`
-function buildStatementRows(entries, { itemsByOrderId = {}, orderInfo = {}, broughtForward = null } = {}) {
+// V-No for a payment line: CP = cash received, VP = vendor transfer (customer paid
+// our vendor). Uses the payment's own type; old unlinked lines go by their text.
+// `paymentTypes[recoveryId] = payment_type` ('cash' | 'vendor_transfer' | 'bank' | ...)
+function paymentVno(e, paymentTypes = {}) {
+  if (e.entry_type !== 'credit') return '-';
+  const t = e.reference_id ? paymentTypes[e.reference_id] : null;
+  if (t === 'vendor_transfer') return 'VP';
+  if (t === 'cash') return 'CP';
+  if (t) return '-';
+  const d = String(e.description || '');
+  if (/vendor transfer/i.test(d)) return 'VP';
+  if (/^cash\b|cash payment|cash received|cash collected/i.test(d)) return 'CP';
+  return '-';
+}
+
+function buildStatementRows(entries, { itemsByOrderId = {}, orderInfo = {}, broughtForward = null, paymentTypes = {} } = {}) {
   const rows = [];
   if (broughtForward != null) {
     rows.push({ date: '', vno: 'B/F', narration: 'Opening Balance (brought forward)', rate: '-', bag: '-', kg: '-', debit: broughtForward > 0 ? broughtForward : 0, credit: broughtForward < 0 ? -broughtForward : 0, balance: broughtForward });
@@ -77,7 +92,7 @@ function buildStatementRows(entries, { itemsByOrderId = {}, orderInfo = {}, brou
 
     rows.push({
       date,
-      vno: e.reference_type === 'order' ? (shortOrderNo(e.description) || '-') : '-',
+      vno: e.reference_type === 'order' ? (shortOrderNo(e.description) || '-') : paymentVno(e, paymentTypes),
       narration: e.description || '-',
       rate: '-', bag: '-', kg: '-',
       debit: e.entry_type === 'debit' ? amt : 0,

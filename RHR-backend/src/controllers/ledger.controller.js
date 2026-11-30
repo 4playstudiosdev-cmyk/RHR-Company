@@ -423,7 +423,16 @@ async function loadStatement(customerId, from_date, to_date) {
       (orders || []).forEach((o) => { orderInfo[o.id] = o; });
     } catch (e) { /* non-fatal: orders fall back to one row */ }
   }
-  const rows = buildStatementRows(entries, { itemsByOrderId, orderInfo, broughtForward });
+  // Payment type of each payment line (V-No: CP = cash, VP = vendor transfer)
+  const recIds = [...new Set(entries.filter((e) => e.reference_type === 'recovery' && e.reference_id).map((e) => e.reference_id))];
+  const paymentTypes = {};
+  if (recIds.length) {
+    try {
+      const { data: recs } = await supabaseAdmin.from('salesman_recoveries').select('id, payment_type').in('id', recIds);
+      (recs || []).forEach((r) => { paymentTypes[r.id] = r.payment_type; });
+    } catch (e) { /* non-fatal: falls back to the line's text */ }
+  }
+  const rows = buildStatementRows(entries, { itemsByOrderId, orderInfo, broughtForward, paymentTypes });
   return { customer, company, rows, currentBalance };
 }
 
