@@ -28,11 +28,12 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
         recovery_date: `lt.${date}`,
       }).catch(() => []),
 
-      // Cash closings BEFORE this date (for opening balance)
+      // Cash closings BEFORE this date (for opening balance). Every approved
+      // deposit — to office petty cash OR straight into a bank — takes the cash
+      // off the salesmen, same as the day's deposits below and the Daily Report.
       pgrestGet('salesman_cash_closings', {
         select: 'amount',
         status: 'eq.approved',
-        deposit_to: 'eq.petty_cash',
         ...cfObj,
         closing_date: `lt.${date}`,
       }).catch(() => []),
@@ -53,7 +54,7 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
 
       // Cash closings ON this date
       pgrestGetRaw(
-        `salesman_cash_closings?select=amount,closing_date,salesmen(full_name)&status=eq.approved${cf}&closing_date=eq.${date}&order=created_at.asc`
+        `salesman_cash_closings?select=amount,closing_date,deposit_to,salesmen(full_name)&status=eq.approved${cf}&closing_date=eq.${date}&order=created_at.asc`
       ).catch(() =>
         pgrestGet('salesman_cash_closings', {
           select: 'amount,closing_date',
@@ -81,7 +82,7 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
       ...(dayClose || []).map(c => ({
         type: 'deposit',
         date: c.closing_date || date,
-        description: `Cash Deposit — ${c.salesmen?.full_name || 'Salesman'}`,
+        description: `Cash Deposit — ${c.salesmen?.full_name || 'Salesman'}${c.deposit_to === 'bank' ? ' (to bank)' : c.deposit_to === 'petty_cash' ? ' (to office cash)' : ''}`,
         debit: 0,
         credit: Number(c.amount || 0),
       })),
