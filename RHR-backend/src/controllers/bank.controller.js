@@ -47,6 +47,25 @@ function pairVendorTransfers(transfers = [], expenses = []) {
       && (!x.supplier_id || !t.vendor_id || x.supplier_id === t.vendor_id));
     if (e) { used.add(e.id); pairs.set(e.id, t); }
   }
+  // A transfer only partly paid to its vendor and the rest spent on something else
+  // (e.g. 250,000 in: 33,000 to the vendor + 217,000 rent): its vendor payment that
+  // day plus the expenses naming that customer within a week add up to the transfer.
+  const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const paidIds = new Set([...pairs.values()].map((t) => t.id));
+  for (const t of vts) {
+    if (paidIds.has(t.id)) continue;
+    const day = String(t.recovery_date || t.created_at || '').slice(0, 10);
+    const who = norm(t.customer?.shop_name || t.customer?.full_name);
+    const within = (d) => { const x = String(d || '').slice(0, 10); return x >= day && (new Date(x) - new Date(day)) <= 7 * 864e5; };
+    const group = (expenses || []).filter((x) => !used.has(x.id) && !pairs.has(x.id) && (
+      (x.category === 'Vendor Payment' && t.vendor_id && x.supplier_id === t.vendor_id && String(x.expense_date || '').slice(0, 10) === day)
+      || (who && norm(x.description).includes(who) && within(x.expense_date))));
+    const sum = group.reduce((s, x) => s + expenseBankAmount(x), 0);
+    if (group.length > 1 && Math.abs(sum - Number(t.amount || 0)) < 0.01) {
+      group.forEach((x) => { used.add(x.id); pairs.set(x.id, t); });
+      paidIds.add(t.id);
+    }
+  }
   return pairs;
 }
 
@@ -108,6 +127,12 @@ function keepPairsTogether(entries) {
     const a = anchors.get(x.payerId);
     if (!a) continue;
     // +1 / +2 (never +0) so a pair never shares a slot with an unrelated line of the same time
+    if (a.sortKey != null) {
+      // the transfer already has a paying-out line (split transfer): keep it where it is,
+      // this one goes after it (or on its own later date)
+      x.sortKey = Math.max(a.sortKey + 1 + (i++) * 3, new Date(x.date).getTime());
+      continue;
+    }
     const k = Math.max(new Date(a.date).getTime(), new Date(x.date).getTime()) + (i++) * 3;
     a.sortKey = k + 1;
     x.sortKey = k + 2;
