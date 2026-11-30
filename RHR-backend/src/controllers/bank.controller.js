@@ -630,6 +630,22 @@ async function cashOrderReceipts(companyId) {
 // One account's full ledger (opening, transfers, cheques, expenses, Direct
 // Transfer IN/OUT mirrors, petty cash, cash vendor transfers) with running
 // balances — the single source for the Bank page AND the Daily Report.
+// A salesman can hand his collected cash straight to a bank ("deposit_to = bank").
+// The closing only stores the bank as text ("HBL Bank — 00003", "Meezan", "HBL bank"),
+// so find the ONE account of that city it names. No / unclear name -> null (not guessed).
+const normBank = (t) => String(t || '').toLowerCase().replace(/\bbank\b/g, '').replace(/[^a-z0-9]/g, '');
+function accountForBankDeposit(text, cityAccounts) {
+  if (!text) return null;
+  const [namePart, numPart] = String(text).split('—').map((x) => x.trim());
+  const want = normBank(namePart);
+  if (!want) return null;
+  const pool = (cityAccounts || []).filter((a) => !(a.bank_name === 'Cash' || /cash in hand/i.test(a.account_name || '')));
+  let hits = pool.filter((a) => normBank(a.account_name) === want || normBank(a.bank_name) === want);
+  if (!hits.length) hits = pool.filter((a) => normBank(a.account_name).startsWith(want) || normBank(a.bank_name).startsWith(want));
+  if (hits.length > 1 && numPart) hits = hits.filter((a) => String(a.account_number || '') === numPart);
+  return hits.length === 1 ? hits[0] : null;
+}
+
 async function buildAccountLedger(account) {
   {
     const id = account.id;
@@ -667,6 +683,16 @@ async function buildAccountLedger(account) {
         ).catch(() => []),
       ]);
     }
+    // Regular bank: cash a salesman deposited straight into THIS account.
+    let bankDeposits = [];
+    if (!isCashInHand) {
+      const [closings, cityAccounts] = await Promise.all([
+        pgrestGetRaw(`salesman_cash_closings?select=id,amount,closing_date,bank_account,notes,salesmen(full_name)&deposit_to=eq.bank&status=eq.approved&company_id=eq.${cid}&order=closing_date.asc`).catch(() => []),
+        pgrestGetRaw(`bank_accounts?select=id,account_name,bank_name,account_number&company_id=eq.${cid}`).catch(() => []),
+      ]);
+      bankDeposits = (closings || []).filter((c) => accountForBankDeposit(c.bank_account, cityAccounts)?.id === id);
+    }
+
     // Cash in Hand: money received with CASH orders (chosen at dispatch) comes IN
     // to the office cash on the day the order is delivered.
     const cashOrders = isCashInHand ? await cashOrderReceipts(cid) : [];
@@ -758,6 +784,18 @@ async function buildAccountLedger(account) {
         date: c.closing_date,
         type: 'petty_cash_in',
         description: `Petty Cash — ${c.salesmen?.full_name || 'Salesman'} deposited to office${c.notes ? ` · ${c.notes}` : ''}`,
+        debit: Number(c.amount || 0),
+        credit: 0,
+      });
+    }
+
+    // Salesman's cash deposited straight into this bank → DEBIT IN
+    for (const c of bankDeposits) {
+      entries.push({
+        id: `bdep-${c.id}`,
+        date: c.closing_date,
+        type: 'cash_deposit_in',
+        description: `Cash Deposit — ${c.salesmen?.full_name || 'Salesman'} deposited cash to this bank${c.notes ? ` · ${c.notes}` : ''}`,
         debit: Number(c.amount || 0),
         credit: 0,
       });
@@ -1140,4 +1178,5 @@ const deleteBankAccount = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
-module.exports = { getBankAccounts, createBankAccount, updateBankAccount, deleteBankAccount, getBankTransactions, updateOpeningBalance, getBankLedger, getMergedBankLedger, getBankSummary, buildAccountLedger, accountBalancesAsOf };
+module.exports = {
+  accountForBankDeposit, getBankAccounts, createBankAccount, updateBankAccount, deleteBankAccount, getBankTransactions, updateOpeningBalance, getBankLedger, getMergedBankLedger, getBankSummary, buildAccountLedger, accountBalancesAsOf };
