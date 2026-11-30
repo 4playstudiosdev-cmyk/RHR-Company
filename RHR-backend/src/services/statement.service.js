@@ -37,9 +37,11 @@ function paymentVno(e, paymentTypes = {}) {
   const t = e.reference_id ? paymentTypes[e.reference_id] : null;
   if (t === 'vendor_transfer') return 'VP';
   if (t === 'cash') return 'CP';
+  if (t === 'bank' || t === 'online') return 'BP';
   if (t) return '-';
   const d = String(e.description || '');
   if (/vendor transfer/i.test(d)) return 'VP';
+  if (/bank transfer|easypaisa|jazzcash|online payment/i.test(d)) return 'BP';
   if (/^cash\b|cash payment|cash received|cash collected/i.test(d)) return 'CP';
   return '-';
 }

@@ -40,7 +40,8 @@ async function nameVendorTransfers(entries, customerId) {
       const vendorByRec = Object.fromEntries((recs || []).filter(r => r.suppliers?.name).map(r => [r.id, r.suppliers.name]));
       data = data.map(e => {
         const vendor = vendorByRec[e.reference_id];
-        if (!vendor || (e.description || '').includes(vendor)) return e;
+        if (!vendor) return e;
+        if ((e.description || '').includes(vendor)) return { ...e, vendor_name: vendor };
         return { ...e, description: vendorText(vendor), vendor_name: vendor };
       });
     } catch (_) { /* vendor_id column or join unavailable */ }
@@ -67,7 +68,13 @@ async function nameVendorTransfers(entries, customerId) {
     } catch (_) { /* vendor_id column or join unavailable */ }
   }
   data = await nameChequeVendors(data, customerId);
-  return addPaymentMethods(await nameBankTransfers(data, customerId), customerId);
+  data = await addPaymentMethods(await nameBankTransfers(data, customerId), customerId);
+  // Full narration for a vendor transfer: how it was paid (cheque no. / bank / cash)
+  // and who got it — "Vendor transfer — Cheque #965651 (NBP) — paid to Aijaz Ali Shaikh".
+  return data.map((e) => {
+    if (!e.vendor_name || !/^vendor transfer/i.test(e.payment_method_label || '')) return e;
+    return { ...e, description: `${e.payment_method_label} — paid to ${e.vendor_name}` };
+  });
 }
 
 // A customer's cheque that the office passed on to a vendor (the vendor payment's

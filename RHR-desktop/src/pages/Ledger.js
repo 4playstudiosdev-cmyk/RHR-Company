@@ -573,8 +573,8 @@ export default function Ledger({ initialCustomerId, onViewOrderNumber }) {
                                   </div>
                                 )}
                                 {(entry.reference_type === 'vendor_transfer' || (entry.description || '').toLowerCase().includes('vendor transfer')) && (() => {
-                                  const m = (entry.description || '').match(/vendor transfer to ([^—\n]+)/i);
-                                  const vendor = m ? m[1].trim() : null;
+                                  const m = (entry.description || '').match(/(?:vendor transfer to|paid to) ([^—\n]+)/i);
+                                  const vendor = entry.vendor_name || (m ? m[1].trim() : null);
                                   return vendor ? (
                                     <div>
                                       <div className="text-xs text-gray-400 mb-0.5">Vendor Paid</div>
