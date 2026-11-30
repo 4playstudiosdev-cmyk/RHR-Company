@@ -33,6 +33,7 @@ const fmtDate = (ts) => {
 // `paymentTypes[recoveryId] = payment_type` ('cash' | 'vendor_transfer' | 'bank' | ...)
 function paymentVno(e, paymentTypes = {}) {
   if (e.entry_type !== 'credit') return '-';
+  if (/ — paid to /i.test(e.description || '')) return 'VP'; // customer's cheque passed on to a vendor
   const t = e.reference_id ? paymentTypes[e.reference_id] : null;
   if (t === 'vendor_transfer') return 'VP';
   if (t === 'cash') return 'CP';
@@ -234,7 +235,7 @@ async function buildStatementPDF({ customer, company, rows, fromDate, toDate, cu
     rowY += 28;
 
     if (rowY + 26 > pageBottom) { doc.addPage(); rowY = 45; }
-    const boxX = cols[7].x, boxW = tableW - (cols[7].x - M);
+    const boxX = cols[4].x, boxW = tableW - (cols[4].x - M); // wide enough that the label and amount never overlap
     doc.rect(boxX, rowY, boxW, 24).fill(DARK_BLUE);
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(8.5).text('CLOSING BALANCE', boxX + 6, rowY + 8);
     doc.fillColor(ORANGE).font('Helvetica-Bold').fontSize(10)

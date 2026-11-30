@@ -66,7 +66,34 @@ async function nameVendorTransfers(entries, customerId) {
         : e);
     } catch (_) { /* vendor_id column or join unavailable */ }
   }
+  data = await nameChequeVendors(data, customerId);
   return addPaymentMethods(await nameBankTransfers(data, customerId), customerId);
+}
+
+// A customer's cheque that the office passed on to a vendor (the vendor payment's
+// text carries "Cheque#<no>"): the customer's line says which vendor got it.
+const chequeNoOf = (t) => (String(t || '').match(/cheque\s*#[\s#]*([A-Za-z0-9-]+)/i) || [])[1] || null;
+async function nameChequeVendors(entries, customerId) {
+  const lines = (entries || []).filter(e => e.entry_type === 'credit' && chequeNoOf(e.description) && !/paid to /i.test(e.description || ''));
+  if (!lines.length) return entries;
+  try {
+    const cust = (await pgrestGet('users', { select: 'company_id', id: `eq.${customerId}` }))?.[0];
+    const exps = await pgrestGetRaw(
+      `expenses?select=description&category=eq.Vendor%20Payment&description=ilike.*heque*${cust?.company_id ? `&company_id=eq.${cust.company_id}` : ''}`
+    );
+    const vendorByNo = new Map();
+    for (const x of exps || []) {
+      const no = chequeNoOf(x.description);
+      const vendor = ((String(x.description || '').match(/Vendor payment to (.+)$/) || [])[1] || '').split(/\s+[—–-]\s|\s+via\s|\s+Ref:|\s*\(/)[0].trim();
+      if (no && vendor && !vendorByNo.has(no)) vendorByNo.set(no, vendor);
+    }
+    return entries.map(e => {
+      if (!lines.includes(e)) return e;
+      const vendor = vendorByNo.get(chequeNoOf(e.description));
+      if (!vendor) return e;
+      return { ...e, description: `${e.description} — paid to ${vendor}`, vendor_name: e.vendor_name || vendor };
+    });
+  } catch (_) { return entries; }
 }
 
 // payment_method_label on every payment (credit) line: Cash / Cheque #… / Bank

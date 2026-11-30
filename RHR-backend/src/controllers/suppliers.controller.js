@@ -75,6 +75,28 @@ const getSupplierLedger = async (req, res) => {
       } catch (_) { /* vendor_id column or join unavailable — leave descriptions as stored */ }
     }
 
+    // A payment made with a customer's cheque ("Cheque#10910434" in the text):
+    // name that customer (and the salesman who collected it) on the vendor line too.
+    const chqNo = (t) => (String(t || '').match(/cheque\s*#[\s#]*([A-Za-z0-9-]+)/i) || [])[1] || null;
+    const chqLines = entries.filter(e => e.entry_type === 'credit' && chqNo(e.description) && !/ — from /.test(e.description || ''));
+    if (chqLines.length) {
+      try {
+        const nums = [...new Set(chqLines.map(e => chqNo(e.description)))];
+        const sup = (await pgrestGet('suppliers', { select: 'company_id', id: `eq.${id}` }))?.[0];
+        const recs = await pgrestGetRaw(
+          `salesman_recoveries?select=cheque_number,users!customer_id(full_name,shop_name),salesmen(full_name)&status=eq.approved&cheque_number=in.(${nums.map(n => `"${n}"`).join(',')})${sup?.company_id ? `&company_id=eq.${sup.company_id}` : ''}`
+        );
+        const byNo = new Map((recs || []).map(r => [String(r.cheque_number), r]));
+        entries = entries.map(e => {
+          if (!chqLines.includes(e)) return e;
+          const r = byNo.get(chqNo(e.description));
+          const who = r?.users?.shop_name || r?.users?.full_name;
+          if (!who || (e.description || '').includes(who)) return e;
+          return { ...e, description: `${e.description} — from ${who}${r.salesmen?.full_name ? ` (by ${r.salesmen.full_name})` : ''}` };
+        });
+      } catch (_) { /* leave descriptions as stored */ }
+    }
+
     // Return in reverse-chronological order for display
     return success(res, { entries: entries.reverse(), currentBalance });
   } catch (err) { return error(res, err.message); }
