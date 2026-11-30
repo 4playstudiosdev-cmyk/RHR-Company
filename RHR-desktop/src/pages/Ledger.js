@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { navCityFor } from '../utils/navCity';
 import CustomerSelect from '../components/CustomerSelect';
 import { BookOpen, Plus, FileText, FileSpreadsheet, TrendingDown, TrendingUp, Wallet, Trash2, Info, ChevronDown, ChevronUp, Pencil, Check, X } from 'lucide-react';
@@ -9,7 +9,6 @@ import Button from '../components/Button';
 import EmptyState from '../components/EmptyState';
 import { SkeletonTable } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
-import { exportTableToExcel } from './production/exportUtils';
 import CityFilter from '../components/CityFilter';
 import DateRangeFilter from '../components/DateRangeFilter';
 import { fetchAllCities } from '../utils/multiCityFetch';
@@ -289,29 +288,25 @@ export default function Ledger({ initialCustomerId, onViewOrderNumber }) {
     }
   };
 
-  const handleExportExcel = () => {
-    const head = ['Date', 'Description', 'Billed (+)', 'Received (-)', 'Balance', 'Type'];
-    const rows = [
-      // same rule as the table: no "Opening" line when nothing was owed before the first entry
-      ...(openingBalance !== 0 ? [[
-        openingRow.created_at ? new Date(openingRow.created_at).toLocaleDateString('en-GB') : '',
-        openingRow.description, '', '', Number(openingRow.running_balance), 'Opening',
-      ]] : []),
-      ...chronoEntries.map((e) => [
-        new Date(e.created_at).toLocaleDateString('en-GB'),
-        enrichRecoveryDescription(e, customerPayments) || '',
-        e.entry_type === 'debit' ? Number(e.amount) : '',
-        e.entry_type === 'credit' ? Number(e.amount) : '',
-        Number(e.running_balance),
-        typeLabel(e)
-      ]),
-    ];
-    exportTableToExcel({
-      sheetName: 'Ledger',
-      head,
-      rows,
-      filename: `ledger-${(selectedCustomer?.full_name || customerId).replace(/\s+/g, '-')}`
-    });
+  // Same Excel-style statement as the PDF: # | Date | V-No | Narration | Rate | Bag | Kg | Debit | Credit | Balance
+  const handleExportExcel = async () => {
+    if (!customerId) return;
+    try {
+      const params = {};
+      if (fromDate) params.from_date = fromDate;
+      if (toDate) params.to_date = toDate;
+      const res = await api.get(`/ledger/${customerId}/statement/excel`, { params, responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ledger-${(selectedCustomer?.shop_name || selectedCustomer?.full_name || customerId).replace(/\s+/g, '-')}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error('Failed to export Excel.');
+    }
   };
 
   return (

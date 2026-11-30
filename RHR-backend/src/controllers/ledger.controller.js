@@ -1,7 +1,7 @@
 const { customerBalance, recalcCustomerLedger } = require('../services/orderLedger.service');
 const { supabaseAdmin } = require('../config/supabase');
 const { success, error } = require('../utils/response');
-const { buildStatementPDF } = require('../services/statement.service');
+const { buildStatementPDF, buildStatementRows, statementRowsForExcel } = require('../services/statement.service');
 const paymentMessages = require('../services/paymentMessages.service');
 const { buildExcelBuffer } = require('../services/excel.service');
 const { pgrestGet, pgrestGetRaw, pgrestPatch, pgrestDelete } = require('../utils/directQuery');
@@ -365,81 +365,83 @@ const getLedger = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
+// Everything a ledger statement (PDF or Excel) shows: customer, company and the
+// Excel-style rows (one row per product of each order — see statement.service).
+async function loadStatement(customerId, from_date, to_date) {
+  const { data: customer, error: custErr } = await supabaseAdmin
+    .from('users')
+    .select('full_name, phone, shop_name, shop_address, company_id')
+    .eq('id', customerId)
+    .single();
+  if (custErr || !customer) return null;
+
+  const { data: company } = await supabaseAdmin
+    .from('companies')
+    .select('name, city, phone, address')
+    .eq('id', customer.company_id)
+    .single();
+
+  const { data: allRaw, error: dbError } = await supabaseAdmin
+    .from('ledger_entries')
+    .select('*')
+    .eq('customer_id', customerId)
+    .order('created_at', { ascending: true });
+  if (dbError) throw new Error(dbError.message);
+
+  // Recompute running_balance sequentially (same order and maths as getLedger)
+  let bal = 0;
+  const recalculated = [...(allRaw || [])].sort(ledgerOrder).map(entry => {
+    bal = entry.entry_type === 'debit' ? bal + Number(entry.amount) : bal - Number(entry.amount);
+    return { ...entry, running_balance: bal };
+  });
+
+  // Date filter; what was owed before the period is carried in as "B/F"
+  let entries = recalculated;
+  let broughtForward = null;
+  if (from_date) {
+    const before = recalculated.filter(e => e.created_at < from_date);
+    entries = entries.filter(e => e.created_at >= from_date);
+    if (before.length) broughtForward = before[before.length - 1].running_balance;
+  }
+  if (to_date) entries = entries.filter(e => e.created_at <= to_date + 'T23:59:59.999Z');
+
+  const currentBalance = entries.length > 0 ? entries[entries.length - 1].running_balance : (broughtForward || 0);
+  entries = await nameVendorTransfers(entries, customerId);
+
+  // Products of every order in the statement (rate, quantity, bag/kg, amount)
+  const orderIds = [...new Set(entries.filter((e) => e.reference_type === 'order' && e.reference_id).map((e) => e.reference_id))];
+  const itemsByOrderId = {}; const orderInfo = {};
+  if (orderIds.length) {
+    try {
+      const [{ data: items }, { data: orders }] = await Promise.all([
+        supabaseAdmin.from('order_items').select('order_id, product_name, quantity, unit_price, subtotal, products(unit)').in('order_id', orderIds),
+        supabaseAdmin.from('orders').select('id, order_number, invoice_with_tax, invoice_conveyance').in('id', orderIds),
+      ]);
+      (items || []).forEach((it) => {
+        (itemsByOrderId[it.order_id] = itemsByOrderId[it.order_id] || []).push({ ...it, unit: it.products?.unit || '' });
+      });
+      (orders || []).forEach((o) => { orderInfo[o.id] = o; });
+    } catch (e) { /* non-fatal: orders fall back to one row */ }
+  }
+  const rows = buildStatementRows(entries, { itemsByOrderId, orderInfo, broughtForward });
+  return { customer, company, rows, currentBalance };
+}
+
 // GET /api/v1/ledger/:customerId/statement
 // Streams a PDF ledger statement for the given customer/date range
 const downloadStatement = async (req, res) => {
   try {
     const { customerId } = req.params;
     const { from_date, to_date } = req.query;
-    const user = req.user;
-
-    if (!(await canAccessLedger(user, customerId)))
+    if (!(await canAccessLedger(req.user, customerId)))
       return error(res, 'Access denied', 403);
 
-    const { data: customer, error: custErr } = await supabaseAdmin
-      .from('users')
-      .select('full_name, phone, shop_name, shop_address, company_id')
-      .eq('id', customerId)
-      .single();
-
-    if (custErr || !customer) return error(res, 'Customer not found', 404);
-
-    const { data: company } = await supabaseAdmin
-      .from('companies')
-      .select('name, city, phone, address')
-      .eq('id', customer.company_id)
-      .single();
-
-    const { data: allRaw, error: dbError } = await supabaseAdmin
-      .from('ledger_entries')
-      .select('*')
-      .eq('customer_id', customerId)
-      .order('created_at', { ascending: true });
-    if (dbError) throw new Error(dbError.message);
-
-    // Recompute running_balance sequentially (same order and maths as getLedger)
-    let bal = 0;
-    const recalculated = [...(allRaw || [])].sort(ledgerOrder).map(entry => {
-      bal = entry.entry_type === 'debit' ? bal + Number(entry.amount) : bal - Number(entry.amount);
-      return { ...entry, running_balance: bal };
-    });
-
-    // Apply date filter
-    let entries = recalculated;
-    if (from_date) entries = entries.filter(e => e.created_at >= from_date);
-    if (to_date)   entries = entries.filter(e => e.created_at <= to_date + 'T23:59:59.999Z');
-
-    const currentBalance = entries.length > 0 ? entries[entries.length - 1].running_balance : 0;
-    entries = await nameVendorTransfers(entries, customerId);
-
-    // Order-type ledger entries only ever say "Order KHI-2026-00015
-    // confirmed" — no product detail. One batched lookup fetches what was
-    // actually in each referenced order, so the statement can show real
-    // items instead of just the generic confirmation text. Best-effort:
-    // a lookup failure just means those rows fall back to the plain
-    // description, never breaks the statement itself.
-    const orderEntryIds = entries.filter((e) => e.reference_type === 'order').map((e) => e.reference_id);
-    let itemsByOrderId = {};
-    if (orderEntryIds.length > 0) {
-      try {
-        const { data: items } = await supabaseAdmin
-          .from('order_items')
-          .select('order_id, product_name, quantity')
-          .in('order_id', orderEntryIds);
-        (items || []).forEach((it) => {
-          if (!itemsByOrderId[it.order_id]) itemsByOrderId[it.order_id] = [];
-          itemsByOrderId[it.order_id].push(`${it.quantity}x ${it.product_name}`);
-        });
-      } catch (e) { /* non-fatal */ }
-    }
-    const enrichedEntries = entries.map((e) => ({
-      ...e,
-      itemsSummary: e.reference_type === 'order' ? (itemsByOrderId[e.reference_id] || []).join(', ') : null,
-    }));
+    const st = await loadStatement(customerId, from_date, to_date);
+    if (!st) return error(res, 'Customer not found', 404);
 
     const pdfBuffer = await buildStatementPDF({
-      customer, company, entries: enrichedEntries,
-      fromDate: from_date, toDate: to_date, currentBalance
+      customer: st.customer, company: st.company, rows: st.rows,
+      fromDate: from_date, toDate: to_date, currentBalance: st.currentBalance,
     });
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -449,38 +451,18 @@ const downloadStatement = async (req, res) => {
 };
 
 // GET /api/v1/ledger/:customerId/statement/excel
-// Streams an Excel export of the ledger entries for the given date range
+// Same rows as the PDF statement, as an .xlsx sheet
 const downloadStatementExcel = async (req, res) => {
   try {
     const { customerId } = req.params;
     const { from_date, to_date } = req.query;
-    const user = req.user;
-
-    if (!(await canAccessLedger(user, customerId)))
+    if (!(await canAccessLedger(req.user, customerId)))
       return error(res, 'Access denied', 403);
 
-    let query = supabaseAdmin
-      .from('ledger_entries')
-      .select('*')
-      .eq('customer_id', customerId)
-      .order('created_at', { ascending: true });
+    const st = await loadStatement(customerId, from_date, to_date);
+    if (!st) return error(res, 'Customer not found', 404);
 
-    if (from_date) query = query.gte('created_at', from_date);
-    if (to_date)   query = query.lte('created_at', to_date);
-
-    const { data: rawEntries, error: dbError } = await query;
-    if (dbError) throw new Error(dbError.message);
-    const entries = await nameVendorTransfers([...(rawEntries || [])].sort(ledgerOrder), customerId);
-
-    const rows = entries.map(e => ({
-      Date:        new Date(e.created_at).toLocaleDateString('en-GB'),
-      Description: e.description || '',
-      Type:        (e.entry_type || '').toUpperCase(),
-      Amount:      e.amount,
-      Balance:     e.running_balance
-    }));
-
-    const buffer = buildExcelBuffer('Statement', rows);
+    const buffer = buildExcelBuffer('Statement', statementRowsForExcel(st.rows));
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="statement-${customerId}.xlsx"`);
