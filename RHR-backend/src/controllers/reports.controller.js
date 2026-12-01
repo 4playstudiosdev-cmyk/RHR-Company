@@ -493,7 +493,8 @@ const getCashReport = async (req, res) => {
 
     // ── 1. Salesman / driver cash recoveries ──
     const recParts = [
-      'select=id,amount,payment_type,recovery_date,created_at,notes,salesmen(full_name),drivers(full_name),users!customer_id(full_name,shop_name)',
+      // no FK to drivers — embedding drivers(...) made this whole query fail, so Cash In showed 0
+      'select=id,amount,payment_type,payment_method,driver_id,recovery_date,created_at,notes,salesmen(full_name),users!customer_id(full_name,shop_name)',
       'payment_type=eq.cash',
       'status=eq.approved',
       'order=recovery_date.desc',
@@ -503,6 +504,15 @@ const getCashReport = async (req, res) => {
     if (to)   recParts.push(`recovery_date=lte.${to}`);
     let recoveries = [];
     try { recoveries = await pgrestGetRaw(`salesman_recoveries?${recParts.join('&')}`); } catch (_) {}
+    // driver names (driver-collected cash) looked up separately
+    const driverIds = [...new Set((recoveries || []).map((r) => r.driver_id).filter(Boolean))];
+    if (driverIds.length) {
+      try {
+        const ds = await pgrestGetRaw(`drivers?select=id,full_name&id=in.(${driverIds.join(',')})`);
+        const byId = Object.fromEntries((ds || []).map((d) => [d.id, d]));
+        recoveries = recoveries.map((r) => ({ ...r, drivers: byId[r.driver_id] || null }));
+      } catch (_) { /* names only */ }
+    }
 
     // ── 2. Old-style payments table (method=cash, no bank account) ──
     const payParts = [
