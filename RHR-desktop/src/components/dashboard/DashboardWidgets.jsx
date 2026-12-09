@@ -138,7 +138,7 @@ export function TodayKpis({ companyId, from, to, onNavigate, cityValue }) {
         onClick={go('recovery', 'history')} hint="Open Salesman Recovery → History" />
       <Kpi label="Outstanding (Dealers)" value={pkr(data.outstanding)} sub={`${data.pending_orders} order${data.pending_orders === 1 ? '' : 's'} pending`} icon={ReceiptText} tone="bg-orange/10 text-orange"
         onClick={go('outstanding', { city })} hint="Open Outstanding — who owes how much" />
-      <Kpi label="Bank + Cash" value={pkr(data.bank_cash)} sub={`Cash ${pkr(data.cash)} · Bank ${pkr(data.bank)}`} icon={Landmark} tone="bg-navy-chip text-navy"
+      <Kpi label="Bank + Cash" value={pkr(data.bank_cash)} sub={<><span className="block">Cash {pkr(data.cash)}</span><span className="block">Bank {pkr(data.bank)}</span></>} icon={Landmark} tone="bg-navy-chip text-navy"
         onClick={go('bank')} hint="Open Bank" />
       <Kpi
         onClick={go('orders', { tab: 'delivered', date: 'custom', from: monthStart, to: data.today, city })}
