@@ -140,64 +140,51 @@ const exportReport = async (req, res) => {
 // Supplier | Items | Total Amount). purchase_id/supplier_name/
 // price_per_unit are a phase18 addition — rows from before that
 // migration (or the older addStock flow, which never set them) fall
-// back to one ungrouped row each with no computable total.
+// ── shared helpers for the Reports page ─────────────────────────────────────
+const fetchAllRaw = async (path) => {
+  const out = [];
+  for (let o = 0; o < 50000; o += 1000) {
+    const page = await pgrestGetRaw(`${path}${path.includes('?') ? '&' : '?'}limit=1000&offset=${o}`).catch(() => []);
+    out.push(...(page || []));
+    if (!page || page.length < 1000) break;
+  }
+  return out;
+};
+const pkDay = (ts) => (ts ? new Date(new Date(ts).getTime() + 5 * 3600e3).toISOString().slice(0, 10) : '');
+const inRange = (day, from, to) => (!from || day >= from) && (!to || day <= to);
+// A raw-material purchase is stored in stock units (kg / pieces); the price is per
+// PURCHASE unit (bag, carton…). The entered quantity is kept in the note
+// ("… — 700 bag × 50 kg/bag"), so the bill = that quantity × price.
+const purchaseQtyOf = (r) => {
+  if (r.purchase_qty != null) return { qty: Number(r.purchase_qty), unit: r.purchase_unit || '' };
+  const m = String(r.note || '').match(/—\s*([\d,.]+)\s+([A-Za-z]+)\s+×/);
+  if (m) return { qty: Number(m[1].replace(/,/g, '')), unit: m[2] };
+  return { qty: Number(r.quantity), unit: r.raw_materials?.unit || '' };
+};
+
+// GET /api/v1/reports/purchases?from=&to=&company_id= — raw-material purchases,
+// each bill = entered quantity × price per purchase unit.
 const getPurchasesReport = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { from, to } = req.query;
-
-    const buildQS = (selectClause) => {
-      const parts = [
-        `select=${encodeURIComponent(selectClause)}`,
-        'quantity=gt.0',
-        'order=logged_date.desc',
-      ];
-      if (companyId) parts.push(`company_id=eq.${companyId}`);
-      if (from) parts.push(`logged_date=gte.${from}`);
-      if (to)   parts.push(`logged_date=lte.${to}`);
-      return parts.join('&');
-    };
-
-    let rows;
-    try {
-      rows = await pgrestGetRaw(`raw_material_stock_logs?${buildQS(
-        'id,quantity,supplier_name,purchase_id,price_per_unit,logged_date,note,raw_materials(name,unit)'
-      )}`);
-    } catch (e) {
-      rows = await pgrestGetRaw(`raw_material_stock_logs?${buildQS(
-        'id,quantity,logged_date,note,raw_materials(name,unit)'
-      )}`);
-      rows = (rows || []).map((r) => ({ ...r, supplier_name: null, purchase_id: null, price_per_unit: null }));
-    }
-
+    const parts = ['select=id,quantity,purchase_qty,purchase_unit,supplier_name,purchase_id,price_per_unit,logged_date,note,raw_materials(name,unit)', 'quantity=gt.0', 'supplier_name=not.is.null', 'order=logged_date.desc'];
+    if (companyId) parts.push(`company_id=eq.${companyId}`);
+    if (from) parts.push(`logged_date=gte.${from}`);
+    if (to) parts.push(`logged_date=lte.${to}`);
+    const rows = await fetchAllRaw(`raw_material_stock_logs?${parts.join('&')}`);
     const groups = new Map();
-    (rows || []).forEach((r) => {
-      const key = r.purchase_id || r.id; // no purchase_id (pre-migration row) — its own group of one
-      if (!groups.has(key)) {
-        groups.set(key, {
-          purchase_id: r.purchase_id || r.id,
-          date: r.logged_date,
-          supplier_name: r.supplier_name || 'Direct Purchase',
-          items: [],
-          total_amount: 0,
-        });
-      }
+    for (const r of rows) {
+      const key = r.purchase_id || r.id;
+      if (!groups.has(key)) groups.set(key, { purchase_id: key, date: r.logged_date, supplier_name: r.supplier_name || 'Direct Purchase', items: [], total_amount: 0 });
       const g = groups.get(key);
-      const qty = Number(r.quantity);
-      const price = r.price_per_unit !== null && r.price_per_unit !== undefined ? Number(r.price_per_unit) : null;
-      g.items.push({
-        material_name: r.raw_materials?.name || 'Unknown',
-        unit: r.raw_materials?.unit || '',
-        quantity: qty,
-        price_per_unit: price,
-      });
+      const { qty, unit } = purchaseQtyOf(r);
+      const price = r.price_per_unit != null ? Number(r.price_per_unit) : null;
+      g.items.push({ material_name: r.raw_materials?.name || 'Unknown', unit, quantity: qty, price_per_unit: price, stock_added: Number(r.quantity), stock_unit: r.raw_materials?.unit || '' });
       if (price !== null) g.total_amount += qty * price;
-    });
-
+    }
     const purchases = Array.from(groups.values()).sort((a, b) => new Date(b.date) - new Date(a.date));
-    const grandTotal = purchases.reduce((s, p) => s + p.total_amount, 0);
-
-    return success(res, { purchases, grand_total: grandTotal });
+    return success(res, { purchases, grand_total: purchases.reduce((s, p) => s + p.total_amount, 0) });
   } catch (err) { return error(res, err.message); }
 };
 
@@ -245,238 +232,155 @@ const getExpensesReport = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
-// GET /reports/sale-detail?from=&to=&customer_id=&salesman_id=&product=&company_id=
+// GET /reports/sale-detail — DELIVERED orders (invoice not deleted), on their order
+// date — the same rule as the Daily Report and Dashboard. One row per product, plus
+// a row for sales tax / conveyance so the total equals what was billed.
 const getSaleReport = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { from, to, customer_id, salesman_id, product } = req.query;
-
-    let q = supabaseAdmin
-      .from('orders')
-      .select('id,order_number,total_amount,created_at,users!customer_id(id,full_name,shop_name),salesmen(id,full_name),order_items(id,product_name,quantity,unit_price,subtotal,products(unit))')
-      .neq('status', 'cancelled')
-      .is('invoice_deleted_at', null)
-      .order('created_at', { ascending: false });
-
-    if (companyId) q = q.eq('company_id', companyId);
-    if (from) q = q.gte('created_at', `${from}T00:00:00`);
-    if (to)   q = q.lte('created_at', `${to}T23:59:59`);
-    if (customer_id) q = q.eq('customer_id', customer_id);
-    if (salesman_id) q = q.eq('salesman_id', salesman_id);
-
-    const { data: orders, error: qErr } = await q;
-    if (qErr) throw new Error(qErr.message);
-
-    // Flatten to per-item rows
-    let rows = [];
-    (orders || []).forEach((o) => {
-      (o.order_items || []).forEach((item) => {
-        if (product && !item.product_name?.toLowerCase().includes(product.toLowerCase())) return;
-        rows.push({
-          date: o.created_at,
-          order_number: o.order_number,
-          customer: o.users?.shop_name || o.users?.full_name || '—',
-          salesman: o.salesmen?.full_name || '—',
-          product_name: item.product_name,
-          unit: item.products?.unit || '—',
-          quantity: Number(item.quantity),
-          unit_price: Number(item.unit_price),
-          subtotal: Number(item.subtotal),
-        });
-      });
-    });
-
-    const totalQty = rows.reduce((s, r) => s + r.quantity, 0);
-    const grandTotal = rows.reduce((s, r) => s + r.subtotal, 0);
-    return success(res, { rows, total_qty: totalQty, grand_total: grandTotal });
+    const parts = ['select=id,order_number,total_amount,order_date,updated_at,invoice_with_tax,invoice_conveyance,users!customer_id(id,full_name,shop_name),salesmen(id,full_name),order_items(id,product_name,quantity,unit_price,subtotal,products(unit))', 'status=eq.delivered', 'invoice_deleted_at=is.null', 'order=updated_at.desc'];
+    if (companyId) parts.push(`company_id=eq.${companyId}`);
+    if (customer_id) parts.push(`customer_id=eq.${customer_id}`);
+    if (salesman_id) parts.push(`salesman_id=eq.${salesman_id}`);
+    const orders = (await fetchAllRaw(`orders?${parts.join('&')}`)).filter((o) => inRange(pkDay(o.order_date || o.updated_at), from, to));
+    const rows = [];
+    for (const o of orders) {
+      const base = { date: o.order_date || o.updated_at, order_number: o.order_number, customer: o.users?.shop_name || o.users?.full_name || '—', salesman: o.salesmen?.full_name || '—' };
+      let itemsTotal = 0;
+      for (const item of o.order_items || []) {
+        itemsTotal += Number(item.subtotal || 0);
+        if (product && !item.product_name?.toLowerCase().includes(product.toLowerCase())) continue;
+        rows.push({ ...base, product_name: item.product_name, unit: item.products?.unit || '—', quantity: Number(item.quantity), unit_price: Number(item.unit_price), subtotal: Number(item.subtotal) });
+      }
+      const extra = Math.round((Number(o.total_amount) - itemsTotal) * 100) / 100;
+      if (!product && Math.abs(extra) > 0.009) rows.push({ ...base, product_name: o.invoice_with_tax ? 'Sales Tax (18%) / Conveyance' : 'Conveyance', unit: '—', quantity: 0, unit_price: extra, subtotal: extra });
+    }
+    return success(res, { rows, total_qty: rows.reduce((s, r) => s + r.quantity, 0), grand_total: rows.reduce((s, r) => s + r.subtotal, 0) });
   } catch (err) { return error(res, err.message); }
 };
 
-// GET /reports/customer-summary?company_id=
+// GET /reports/customer-summary — per customer: delivered sales, recoveries that
+// count (approved; cheques once cleared), and the ledger balance (same as Outstanding).
 const getCustomerSummary = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
-    let q = supabaseAdmin
-      .from('users')
-      .select('id,full_name,shop_name,phone,salesman_id,salesmen(full_name)')
-      .eq('role', 'customer')
-      .eq('is_approved', true)
-      .order('full_name');
-    if (companyId) q = q.eq('company_id', companyId);
-    const { data: customers } = await q;
-
-    const balMap = await customerBalances((customers || []).map((c) => c.id));
-    const rows = await Promise.all((customers || []).map(async (c) => {
-      const [salesRes, payRes] = await Promise.all([
-        supabaseAdmin.from('orders').select('total_amount').eq('customer_id', c.id).neq('status', 'cancelled'),
-        supabaseAdmin.from('payments').select('amount').eq('customer_id', c.id).eq('status', 'approved'),
-      ]);
-      const totalSales = (salesRes.data || []).reduce((s, o) => s + Number(o.total_amount), 0);
-      const totalRecovery = (payRes.data || []).reduce((s, p) => s + Number(p.amount), 0);
-      const currentBalance = balMap[c.id] || 0;
-      return {
-        customer_id: c.id,
-        full_name: c.full_name,
-        shop_name: c.shop_name,
-        phone: c.phone,
-        salesman: c.salesmen?.full_name || '—',
-        total_sales: totalSales,
-        total_recovery: totalRecovery,
-        current_balance: currentBalance,
-      };
-    }));
-
-    return success(res, rows);
+    const cq = companyId ? `&company_id=eq.${companyId}` : '';
+    const customers = await fetchAllRaw(`users?select=id,full_name,shop_name,phone,salesman_id,salesmen(full_name)&role=eq.customer&is_approved=eq.true${cq}&order=full_name.asc`);
+    const [balMap, orders, recs, pays] = await Promise.all([
+      customerBalances(customers.map((c) => c.id)),
+      fetchAllRaw(`orders?select=customer_id,total_amount&status=eq.delivered&invoice_deleted_at=is.null${cq}`),
+      fetchAllRaw(`salesman_recoveries?select=customer_id,amount,payment_type,cheque_status&status=eq.approved${cq}`),
+      fetchAllRaw(`payments?select=customer_id,amount&status=eq.approved${cq}`),
+    ]);
+    const sales = {}, recovered = {};
+    orders.forEach((o) => { sales[o.customer_id] = (sales[o.customer_id] || 0) + Number(o.total_amount); });
+    recs.filter((r) => r.payment_type !== 'cheque' || r.cheque_status === 'cleared').forEach((r) => { recovered[r.customer_id] = (recovered[r.customer_id] || 0) + Number(r.amount); });
+    pays.forEach((p) => { recovered[p.customer_id] = (recovered[p.customer_id] || 0) + Number(p.amount); });
+    return success(res, customers.map((c) => ({
+      customer_id: c.id, full_name: c.full_name, shop_name: c.shop_name, phone: c.phone,
+      salesman: c.salesmen?.full_name || '—',
+      total_sales: sales[c.id] || 0, total_recovery: recovered[c.id] || 0, current_balance: balMap[c.id] || 0,
+    })));
   } catch (err) { return error(res, err.message); }
 };
 
-// GET /reports/customer-ledger/:id?from=&to=
+// GET /reports/customer-ledger/:id?from=&to= — the customer's ledger with debit /
+// credit columns and a running balance (opening balance first, same order as the Ledger page).
 const getCustomerLedger = async (req, res) => {
   try {
     const { id } = req.params;
     const { from, to } = req.query;
-    let q = supabaseAdmin
-      .from('ledger_entries')
-      .select('id,entry_type,debit,credit,running_balance,description,created_at,order_id,payment_id')
-      .eq('customer_id', id)
-      .order('created_at', { ascending: true });
-    if (from) q = q.gte('created_at', `${from}T00:00:00`);
-    if (to)   q = q.lte('created_at', `${to}T23:59:59`);
-    const { data, error: qErr } = await q;
-    if (qErr) throw new Error(qErr.message);
-    return success(res, data || []);
+    const all = await fetchAllRaw(`ledger_entries?select=id,entry_type,amount,description,reference_type,created_at&customer_id=eq.${id}&order=created_at.asc,id.asc`);
+    all.sort((a, b) => (a.reference_type === 'opening_balance' ? 0 : 1) - (b.reference_type === 'opening_balance' ? 0 : 1));
+    let bal = 0;
+    const rows = all.map((e) => {
+      const amt = Number(e.amount);
+      bal = Math.round((bal + (e.entry_type === 'debit' ? amt : -amt)) * 100) / 100;
+      return { id: e.id, created_at: e.created_at, entry_type: e.entry_type, description: e.description, debit: e.entry_type === 'debit' ? amt : 0, credit: e.entry_type === 'credit' ? amt : 0, running_balance: bal };
+    });
+    return success(res, rows.filter((r) => inRange(pkDay(r.created_at), from, to)));
   } catch (err) { return error(res, err.message); }
 };
 
-// GET /reports/vendor-summary?company_id=
+// GET /reports/vendor-summary — from the VENDOR LEDGER (same as the Vendor Ledgers page):
+// purchases billed (not the opening balance), payments, and the balance owed.
 const getVendorSummary = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
-    const parts = [
-      'select=supplier_name,quantity,price_per_unit,logged_date',
-      'quantity=gt.0',
-      'supplier_name=not.is.null',
-    ];
-    if (companyId) parts.push(`company_id=eq.${companyId}`);
-    const rows = await pgrestGetRaw(`raw_material_stock_logs?${parts.join('&')}`);
-
+    const cq = companyId ? `&company_id=eq.${companyId}` : '';
+    const [sups, lines] = await Promise.all([
+      fetchAllRaw(`suppliers?select=id,name${cq}`),
+      fetchAllRaw(`supplier_ledger_entries?select=supplier_id,entry_type,amount,reference_type${cq}`),
+    ]);
     const map = new Map();
-    (rows || []).forEach((r) => {
-      const key = r.supplier_name;
-      if (!map.has(key)) map.set(key, { supplier_name: key, total_purchases: 0, transaction_count: 0 });
-      const g = map.get(key);
-      if (r.price_per_unit != null) g.total_purchases += Number(r.quantity) * Number(r.price_per_unit);
-      g.transaction_count += 1;
-    });
-
-    const vendors = Array.from(map.values()).sort((a, b) => b.total_purchases - a.total_purchases);
-    return success(res, vendors);
+    for (const l of lines) {
+      const s = sups.find((x) => x.id === l.supplier_id); if (!s) continue;
+      if (!map.has(s.id)) map.set(s.id, { supplier_id: s.id, supplier_name: s.name, total_purchases: 0, transaction_count: 0, opening_balance: 0, total_paid: 0, balance: 0 });
+      const g = map.get(s.id); const amt = Number(l.amount);
+      if (l.entry_type === 'debit') { if (l.reference_type === 'opening_balance') g.opening_balance += amt; else { g.total_purchases += amt; g.transaction_count += 1; } g.balance += amt; }
+      else { g.total_paid += amt; g.balance -= amt; }
+    }
+    return success(res, Array.from(map.values()).filter((v) => v.total_purchases > 0 || v.opening_balance > 0).sort((a, b) => b.total_purchases - a.total_purchases));
   } catch (err) { return success(res, []); }
 };
 
-// GET /reports/vendor-ledger?vendor=<name>&from=&to=&company_id=
+// GET /reports/vendor-ledger?vendor=<name> — that vendor's purchases (vendor ledger).
 const getVendorLedger = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { vendor, from, to } = req.query;
     if (!vendor) return error(res, 'vendor name required', 400);
-
-    const parts = [
-      'select=id,quantity,price_per_unit,logged_date,note,purchase_id,raw_materials(name,unit)',
-      'quantity=gt.0',
-      `supplier_name=eq.${encodeURIComponent(vendor)}`,
-    ];
-    if (companyId) parts.push(`company_id=eq.${companyId}`);
-    if (from) parts.push(`logged_date=gte.${from}`);
-    if (to)   parts.push(`logged_date=lte.${to}`);
-
-    const rows = await pgrestGetRaw(`raw_material_stock_logs?${parts.join('&')}&order=logged_date.asc`);
+    const sups = await fetchAllRaw(`suppliers?select=id,name${companyId ? `&company_id=eq.${companyId}` : ''}`);
+    const s = sups.find((x) => x.name === vendor) || sups.find((x) => x.name.replace(/\s+/g, ' ').trim() === String(vendor).replace(/\s+/g, ' ').trim());
+    if (!s) return success(res, []);
+    const lines = await fetchAllRaw(`supplier_ledger_entries?select=entry_type,amount,description,reference_type,created_at&supplier_id=eq.${s.id}&entry_type=eq.debit&reference_type=neq.opening_balance&order=created_at.asc`);
     let running = 0;
-    const ledger = (rows || []).map((r) => {
-      const amount = r.price_per_unit != null ? Number(r.quantity) * Number(r.price_per_unit) : 0;
-      running += amount;
-      return {
-        date: r.logged_date,
-        description: `${r.raw_materials?.name || 'Item'} — ${r.quantity} ${r.raw_materials?.unit || ''}${r.note ? ` (${r.note})` : ''}`,
-        debit: amount,
-        credit: 0,
-        running_balance: running,
-      };
-    });
-    return success(res, ledger);
+    return success(res, lines.filter((l) => inRange(pkDay(l.created_at), from, to)).map((l) => {
+      running += Number(l.amount);
+      return { date: l.created_at, description: l.description, debit: Number(l.amount), credit: 0, running_balance: running };
+    }));
   } catch (err) { return success(res, []); }
 };
 
-// GET /reports/recovery?from=&to=&customer_id=&salesman_id=&method=&status=&company_id=
+// GET /reports/recovery — EVERY recovery (cash, bank/online, cheque, vendor transfer)
+// from Salesman Recovery, on its recovery date, with where the money went.
 const getRecoveryReport = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { from, to, customer_id, salesman_id, method, status } = req.query;
-
-    // Regular payments
-    let pq = supabaseAdmin
-      .from('payments')
-      .select('id,amount,method,status,created_at,notes,bank_account_id,bank_accounts(account_name,bank_name),users!customer_id(full_name,shop_name),salesmen(full_name)')
-      .order('created_at', { ascending: false });
-    if (companyId) pq = pq.eq('company_id', companyId);
-    if (from) pq = pq.gte('created_at', `${from}T00:00:00`);
-    if (to)   pq = pq.lte('created_at', `${to}T23:59:59`);
-    if (customer_id) pq = pq.eq('customer_id', customer_id);
-    if (salesman_id) pq = pq.eq('salesman_id', salesman_id);
-    if (method && method !== 'all') pq = pq.eq('method', method);
-    if (status && status !== 'all') pq = pq.eq('status', status);
-    const { data: payments } = await pq;
-
-    // Salesman recoveries (cheques)
-    let chequeParts = [
-      'select=id,amount,method,status,created_at,notes,cheque_number,cheque_bank,cheque_date,cleared_at,cleared_bank_account_id,bank_accounts:bank_accounts!cleared_bank_account_id(account_name,bank_name),customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name)',
-      'order=created_at.desc',
-    ];
-    if (companyId) chequeParts.push(`company_id=eq.${companyId}`);
-    if (from) chequeParts.push(`created_at=gte.${from}T00:00:00`);
-    if (to)   chequeParts.push(`created_at=lte.${to}T23:59:59`);
-    if (customer_id) chequeParts.push(`customer_id=eq.${customer_id}`);
-    if (salesman_id) chequeParts.push(`salesman_id=eq.${salesman_id}`);
-    if (status && status !== 'all') chequeParts.push(`status=eq.${status}`);
-
-    let cheques = [];
-    try {
-      cheques = await pgrestGetRaw(`salesman_recoveries?${chequeParts.join('&')}`);
-      if (method && method !== 'all' && method !== 'cheque') cheques = [];
-    } catch (e) { /* phase72 not run */ }
-
-    const merged = [
-      ...(payments || []).map((p) => ({
-        id: p.id,
-        date: p.created_at,
-        customer: p.users?.shop_name || p.users?.full_name || '—',
-        salesman: p.salesmen?.full_name || '—',
-        method: p.method,
-        deposit_to: p.bank_accounts ? `${p.bank_accounts.account_name} — ${p.bank_accounts.bank_name}` : (p.method === 'cash' ? 'Cash' : '—'),
-        cheque_number: '—',
-        cheque_date: '—',
-        status: p.status,
-        amount: Number(p.amount),
-        source: 'payment',
-      })),
-      ...(cheques || []).map((c) => ({
-        id: c.id,
-        date: c.created_at,
-        customer: c.customer?.shop_name || c.customer?.full_name || '—',
-        salesman: c.salesman?.full_name || '—',
-        method: 'cheque',
-        deposit_to: c.bank_accounts ? `${c.bank_accounts.account_name} — ${c.bank_accounts.bank_name}` : '—',
-        cheque_number: c.cheque_number || '—',
-        cheque_date: c.cheque_date ? new Date(c.cheque_date).toLocaleDateString('en-GB') : '—',
-        status: c.status,
-        amount: Number(c.amount),
-        source: 'cheque',
-      })),
-    ].sort((a, b) => new Date(b.date) - new Date(a.date));
-
-    const totalCleared = merged.filter((r) => r.status === 'approved' || r.status === 'cleared').reduce((s, r) => s + r.amount, 0);
-    const totalPending = merged.filter((r) => r.status === 'pending').reduce((s, r) => s + r.amount, 0);
-    return success(res, { rows: merged, total_cleared: totalCleared, total_pending: totalPending });
+    const parts = ['select=id,amount,payment_type,payment_method,status,recovery_date,created_at,notes,reference_number,vendor_id,cheque_number,cheque_date,cheque_status,cleared_bank_account_id,customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name),vendor:suppliers!vendor_id(name)', 'order=recovery_date.desc,created_at.desc'];
+    if (companyId) parts.push(`company_id=eq.${companyId}`);
+    if (from) parts.push(`recovery_date=gte.${from}`);
+    if (to) parts.push(`recovery_date=lte.${to}`);
+    if (customer_id) parts.push(`customer_id=eq.${customer_id}`);
+    if (salesman_id) parts.push(`salesman_id=eq.${salesman_id}`);
+    const [recs, accts] = await Promise.all([
+      fetchAllRaw(`salesman_recoveries?${parts.join('&')}`),
+      fetchAllRaw(`bank_accounts?select=id,account_name,bank_name${companyId ? `&company_id=eq.${companyId}` : ''}`),
+    ]);
+    const A = Object.fromEntries(accts.map((a) => [a.id, a.account_name]));
+    const kind = (r) => (r.payment_type === 'cheque' ? 'cheque' : r.payment_type === 'vendor_transfer' ? 'vendor_transfer' : r.payment_type === 'cash' ? (r.payment_method === 'cash_order' ? 'cash_order' : 'cash') : 'bank_transfer');
+    const state = (r) => (r.payment_type === 'cheque' && r.status === 'approved' ? (r.cheque_status === 'cleared' ? 'cleared' : 'pending') : r.status);
+    let rows = recs.map((r) => {
+      const k = kind(r);
+      const to = k === 'cash' ? 'Salesman cash' : k === 'cash_order' ? 'Office Cash in Hand'
+        : k === 'vendor_transfer' ? `Vendor: ${r.vendor?.name || '—'}` : (A[r.cleared_bank_account_id] || A[r.reference_number] || '—');
+      return {
+        id: r.id, date: r.recovery_date || r.created_at, customer: r.customer?.shop_name || r.customer?.full_name || '—',
+        salesman: r.salesman?.full_name || '—', method: k, deposit_to: to,
+        cheque_number: r.cheque_number || '—', cheque_date: r.cheque_date ? new Date(r.cheque_date).toLocaleDateString('en-GB') : '—',
+        status: state(r), amount: Number(r.amount), source: 'recovery',
+      };
+    });
+    if (method && method !== 'all') rows = rows.filter((r) => r.method === method || (method === 'cash' && r.method === 'cash_order'));
+    if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
+    const counts = (r) => r.status === 'approved' || r.status === 'cleared';
+    return success(res, {
+      rows,
+      total_cleared: rows.filter(counts).reduce((s, r) => s + r.amount, 0),
+      total_pending: rows.filter((r) => r.status === 'pending').reduce((s, r) => s + r.amount, 0),
+    });
   } catch (err) { return error(res, err.message); }
 };
 

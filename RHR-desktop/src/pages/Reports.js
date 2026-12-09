@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { navCityFor } from '../utils/navCity';
 import {
   TrendingUp, Package, CreditCard, Users, Truck, Wallet,
@@ -456,7 +456,9 @@ function CustomerReport({ companyId, applied }) {
 
   const pagedSum = filteredSum.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const totalBalance = filteredSum.reduce((s, c) => s + Number(c.current_balance), 0);
+  // Outstanding = what customers owe (positive balances), same as the Dashboard; advances shown separately.
+  const totalBalance = filteredSum.reduce((s, c) => s + Math.max(0, Number(c.current_balance)), 0);
+  const totalAdvance = filteredSum.reduce((s, c) => s + Math.max(0, -Number(c.current_balance)), 0);
 
   const pagedLedger = ledger.slice((ledgerPage - 1) * PAGE_SIZE, ledgerPage * PAGE_SIZE);
 
@@ -464,7 +466,7 @@ function CustomerReport({ companyId, applied }) {
     'Customer Summary',
     ['#', 'Customer', 'Salesman', 'Total Sales', 'Total Recovery', 'Balance'],
     filteredSum.map((c, i) => [i + 1, c.shop_name || c.full_name, c.salesman, fmtAmt(c.total_sales), fmtAmt(c.total_recovery), fmtAmt(c.current_balance)]),
-    [['Total Outstanding', fmtAmt(totalBalance)]]
+    [['Total Outstanding', fmtAmt(totalBalance)], ['Advances (customers in credit)', fmtAmt(totalAdvance)]]
   );
 
   const handleLedgerPdf = () => exportPdf(
@@ -496,9 +498,10 @@ function CustomerReport({ companyId, applied }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 mb-4">
+          <div className="grid grid-cols-3 gap-4 mb-4">
             <SummaryCard label="Total Customers" value={filteredSum.length.toString()} />
             <SummaryCard label="Total Outstanding" value={fmtAmt(totalBalance)} color="text-red-600" />
+            <SummaryCard label="Advances (in credit)" value={fmtAmt(totalAdvance)} color="text-green-600" />
           </div>
 
           <div className="bg-white rounded-2xl shadow-card border border-gray-100 overflow-hidden">
@@ -821,6 +824,7 @@ function RecoveryReport({ companyId, applied }) {
           <option value="cash">Cash</option>
           <option value="cheque">Cheque</option>
           <option value="bank_transfer">Bank Transfer</option>
+          <option value="vendor_transfer">Vendor Transfer</option>
         </select>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy bg-white">
           <option value="all">— All Statuses —</option>
@@ -863,7 +867,7 @@ function RecoveryReport({ companyId, applied }) {
                       <td className="px-3 py-3 text-gray-500 whitespace-nowrap">{fmtDate(r.date)}</td>
                       <td className="px-3 py-3 font-medium text-navy">{r.customer}</td>
                       <td className="px-3 py-3 text-gray-600">{r.salesman}</td>
-                      <td className="px-3 py-3"><span className="capitalize text-xs font-medium bg-navy/10 text-navy px-2 py-0.5 rounded-full">{r.method}</span></td>
+                      <td className="px-3 py-3"><span className="capitalize text-xs font-medium bg-navy/10 text-navy px-2 py-0.5 rounded-full whitespace-nowrap">{String(r.method).replace("cash_order", "cash (order)").replace(/_/g, " ")}</span></td>
                       <td className="px-3 py-3 text-gray-600 text-xs">{r.deposit_to}</td>
                       <td className="px-3 py-3 text-gray-500 text-xs">{r.cheque_number}</td>
                       <td className="px-3 py-3 text-gray-500 text-xs">{r.cheque_date}</td>
