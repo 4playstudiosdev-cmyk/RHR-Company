@@ -215,7 +215,7 @@ const createCustomer = async (req, res) => {
     // can't also be a customer's. Say whose number it is instead of "customer exists".
     for (const [table, who] of [['salesmen', 'salesman'], ['drivers', 'driver']]) {
       const taken = await pgrestGet(table, { select: 'full_name', or: `(phone.eq.${canonical},phone.eq.${bare},phone.like.*${last10})`, limit: '1' }).catch(() => []);
-      if (taken?.[0]) return error(res, `This phone number is already used by ${who} "${taken[0].full_name}". Use a different number for the customer.`, 400);
+      if (taken?.[0]) return error(res, `This number already has a ${who} account (${taken[0].full_name}), so a customer cannot be created with it. Use a different number.`, 400);
     }
 
     // Same transient Railway<->Supabase blip documented in withRetry.js —
