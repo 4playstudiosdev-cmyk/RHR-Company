@@ -451,8 +451,8 @@ export default function SalesmanRecovery({ initialTab, initialTabToken, initialR
       toast.error('Cheque needs the bank name, cheque number and cheque date.');
       return;
     }
-    if (form.payment_type === 'online' && form.payment_method === 'bank_transfer' && !form.bank_account_id) {
-      toast.error('Please select the bank account for this bank transfer.');
+    if (form.payment_type === 'online' && !form.bank_account_id) {
+      toast.error('Please select the account the money was received in.');
       return;
     }
     setSaving(true);
@@ -463,7 +463,7 @@ export default function SalesmanRecovery({ initialTab, initialTabToken, initialR
 
       const payload = { ...form, amount: Number(form.amount), photo_url: uploadedUrl || null };
       // For online bank_transfer, pass the selected bank account id
-      if (form.payment_type === 'online' && form.payment_method === 'bank_transfer') {
+      if (form.payment_type === 'online') {
         const selectedBank = banksList.find((b) => b.id === form.bank_account_id);
         if (selectedBank) payload.bank_account_label = selectedBank.account_name || selectedBank.bank_name || '';
       }
@@ -739,7 +739,12 @@ export default function SalesmanRecovery({ initialTab, initialTabToken, initialR
                   <label className="block text-xs font-medium text-gray-700 mb-1.5">Payment Method</label>
                   <select
                     value={form.payment_method}
-                    onChange={(e) => setForm({ ...form, payment_method: e.target.value, bank_account_id: '' })}
+                    onChange={(e) => {
+                      // Easypaisa / JazzCash pre-select the account with that name (still changeable)
+                      const m = e.target.value;
+                      const match = m === 'bank_transfer' ? null : withoutDirectTransfer(banksList).find((b) => new RegExp(m, 'i').test(`${b.account_name || ''} ${b.bank_name || ''}`));
+                      setForm({ ...form, payment_method: m, bank_account_id: match ? match.id : '' });
+                    }}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy bg-white"
                   >
                     <option value="easypaisa">Easypaisa</option>
@@ -747,9 +752,10 @@ export default function SalesmanRecovery({ initialTab, initialTabToken, initialR
                     <option value="bank_transfer">Bank Transfer</option>
                   </select>
                 </div>
-                {form.payment_method === 'bank_transfer' && (
+                {/* every online payment lands in one of our accounts — always ask which */}
+                {(
                   <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1.5">Bank Account (RHR)</label>
+                    <label className="block text-xs font-medium text-gray-700 mb-1.5">Received in account (RHR) *</label>
                     <select
                       value={form.bank_account_id}
                       onChange={(e) => setForm({ ...form, bank_account_id: e.target.value })}

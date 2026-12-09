@@ -163,13 +163,17 @@ router.post('/transactions', authenticate, isAdmin, async (req, res) => {
     const companyId = req.user.company_id;
 
     // Bank transfer requires a bank account to be linked
-    if (payment_type === 'online' && payment_method === 'bank_transfer' && !bank_account_id)
-      return error(res, 'bank_account_id is required for bank_transfer payments', 400);
-
-    // For bank_transfer, encode bank_account_id in reference_number and label in notes
-    const isBankTransfer = payment_method === 'bank_transfer';
+    // Every online payment (Easypaisa, JazzCash or bank transfer) lands in one of our
+    // accounts — it must name it, or the money is credited to the customer but counted
+    // in no bank. It is stored as a bank transfer into that account (that is what the
+    // bank ledgers count); the way it was sent and its ref no. go into the notes.
+    if (payment_type === 'online' && !bank_account_id)
+      return error(res, 'Select the account the money was received in', 400);
+    const isBankTransfer = payment_method === 'bank_transfer' || (payment_type === 'online' && !!bank_account_id);
     const effectiveRef = isBankTransfer && bank_account_id ? bank_account_id : (reference_number || null);
-    const effectiveNotes = [notes, isBankTransfer && bank_account_label ? `Bank: ${bank_account_label}` : null].filter(Boolean).join(' · ') || null;
+    const viaText = payment_type === 'online' && payment_method && payment_method !== 'bank_transfer' ? `via ${payment_method === 'easypaisa' ? 'Easypaisa' : payment_method === 'jazzcash' ? 'JazzCash' : payment_method}` : null;
+    const refText = isBankTransfer && reference_number && reference_number !== bank_account_id ? `Ref: ${reference_number}` : null;
+    const effectiveNotes = [notes, viaText, refText, isBankTransfer && bank_account_label ? `Bank: ${bank_account_label}` : null].filter(Boolean).join(' · ') || null;
 
     const baseRow = {
       company_id:       companyId,
@@ -177,7 +181,7 @@ router.post('/transactions', authenticate, isAdmin, async (req, res) => {
       customer_id,
       amount:           Number(amount),
       payment_type,
-      payment_method:   payment_method || payment_type,
+      payment_method:   isBankTransfer ? 'bank_transfer' : (payment_method || payment_type),
       reference_number: effectiveRef,
       notes:            effectiveNotes,
       status:           isCash ? 'approved' : 'pending',
