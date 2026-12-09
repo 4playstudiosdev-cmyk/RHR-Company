@@ -5,7 +5,7 @@ class ApiEndpoints {
   // local backend testing, comment this out and uncomment one of the LAN
   // lines below instead.
 
-  static const String baseUrl = 'https://rhr-company-production.up.railway.app';
+  static const String baseUrl = 'https://rhr-company-production-82fe33cc.up.railway.app';
   // static const String baseUrl = 'http://localhost:3000';        // Web / Windows desktop, local backend
   // static const String baseUrl = 'http://10.0.2.2:3000';         // Android emulator (maps to host's localhost)
   // static const String baseUrl = 'http://192.168.0.95:3000';     // Physical device on same WiFi — update to your PC's LAN IP
