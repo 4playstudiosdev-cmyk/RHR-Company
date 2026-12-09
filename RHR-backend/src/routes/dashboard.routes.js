@@ -169,11 +169,11 @@ router.get('/summary', authenticate, isAdmin, async (req, res) => {
 
     const sum = (rows, key = 'total_amount') => (rows || []).reduce((s, r) => s + (Number(r[key]) || 0), 0);
 
-    // Cash = cash receipts minus what salesmen deposited; Bank = every
-    // non-cash receipt (bank transfer, cheque, online).
-    const cashIn = allReceipts.filter((r) => String(r.method).toLowerCase() === 'cash').reduce((s, r) => s + r.amount, 0);
-    const bankIn = allReceipts.filter((r) => String(r.method).toLowerCase() !== 'cash').reduce((s, r) => s + r.amount, 0);
-    const cash = cashIn - sum(cashClosings, 'amount');
+    // Cash / Bank = the accounts' own ledgers — the SAME numbers as the Bank page
+    // and the "Cash & Bank Balances" strip (never a separate formula).
+    const live = await require('../controllers/bank.controller').liveBalances(companyId);
+    const cash = live.cash;
+    const bankIn = live.bank;
 
     const outstanding = Object.values(outstandingMap).reduce((s, b) => s + (b > 0 ? b : 0), 0);
     const salesThisMonth = sum(thisMonthOrders);

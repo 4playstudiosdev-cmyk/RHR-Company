@@ -1203,5 +1203,25 @@ const deleteBankAccount = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
+// THE single source of every Cash / Bank figure shown anywhere (Bank page,
+// dashboard card, balances strip): each active account's own ledger, last balance.
+// cash = Cash in Hand account(s), bank = every other account, total = both.
+async function liveBalances(companyId) {
+  const accounts = await pgrestGet('bank_accounts', {
+    select: 'id,account_name,bank_name,account_number,opening_balance,opening_balance_date,company_id,created_at',
+    is_active: 'eq.true',
+    ...(companyId ? { company_id: `eq.${companyId}` } : {}),
+  });
+  const rows = await Promise.all((accounts || []).map(async (a) => {
+    const L = await buildAccountLedger(a);
+    return { ...a, current_balance: L.length ? L[L.length - 1].balance : Number(a.opening_balance || 0) };
+  }));
+  const isCash = (a) => a.bank_name === 'Cash' || /cash in hand/i.test(a.account_name || '');
+  const cash = rows.filter(isCash).reduce((s, a) => s + a.current_balance, 0);
+  const bank = rows.filter((a) => !isCash(a)).reduce((s, a) => s + a.current_balance, 0);
+  return { accounts: rows, cash, bank, total: cash + bank };
+}
+
 module.exports = {
+  liveBalances,
   accountForBankDeposit, getBankAccounts, createBankAccount, updateBankAccount, deleteBankAccount, getBankTransactions, updateOpeningBalance, getBankLedger, getMergedBankLedger, getBankSummary, buildAccountLedger, accountBalancesAsOf };
