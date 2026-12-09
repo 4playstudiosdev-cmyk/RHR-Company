@@ -9,6 +9,27 @@ const { normalizePhone, phoneLast10 } = require('../utils/phone');
 const { sortByMerchandisingOrder } = require('../services/products.service');
 const { deleteCustomerPermanently } = require('../services/hardDelete.service');
 
+// A login (Supabase auth user) for this phone that belongs to NO profile —
+// not a customer, salesman, driver or admin — i.e. left behind by a deleted
+// account. Returns it, or null when the number belongs to someone real.
+async function findOrphanLoginByPhone(canonical) {
+  const digits = String(canonical).replace(/\D/g, '');
+  let match = null;
+  for (let page = 1; page <= 25 && !match; page++) {
+    const { data, error: e } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
+    if (e) return null;
+    const users = data?.users || [];
+    match = users.find((u) => String(u.phone || '').replace(/\D/g, '') === digits) || null;
+    if (users.length < 200) break;
+  }
+  if (!match) return null;
+  for (const t of ['users', 'salesmen', 'drivers', 'admin_accounts']) {
+    const rows = await pgrestGet(t, { select: 'id', id: `eq.${match.id}`, limit: '1' }).catch(() => []);
+    if (rows?.length) return null;
+  }
+  return match;
+}
+
 // city/area are a phase31 addition — the named-column select below 400s
 // outright if that migration hasn't run (unlike select('*'), which just
 // omits missing columns), so this tries with them first and falls back
@@ -190,6 +211,13 @@ const createCustomer = async (req, res) => {
     });
     if (existingRows?.[0]) return error(res, 'A customer with this phone number already exists', 400);
 
+    // One phone = one login across the whole app: a salesman's or driver's number
+    // can't also be a customer's. Say whose number it is instead of "customer exists".
+    for (const [table, who] of [['salesmen', 'salesman'], ['drivers', 'driver']]) {
+      const taken = await pgrestGet(table, { select: 'full_name', or: `(phone.eq.${canonical},phone.eq.${bare},phone.like.*${last10})`, limit: '1' }).catch(() => []);
+      if (taken?.[0]) return error(res, `This phone number is already used by ${who} "${taken[0].full_name}". Use a different number for the customer.`, 400);
+    }
+
     // Same transient Railway<->Supabase blip documented in withRetry.js —
     // this Admin Auth API call isn't a PostgREST table write so it can't
     // use the pgrest bypass, but is exposed to the same occasional
@@ -197,21 +225,25 @@ const createCustomer = async (req, res) => {
     // papers over the blip; a genuinely duplicate phone still fails
     // every attempt and surfaces as its own clean error below.
     let authData;
-    try {
-      authData = await withRetry(async () => {
-        const { data, error: authErr } = await supabaseAdmin.auth.admin.createUser({
-          phone: canonical,
-          phone_confirm: true,
-          user_metadata: { full_name, role: 'customer' }
-        });
-        if (authErr) throw new Error(authErr.message);
-        return data;
+    const createAuth = () => withRetry(async () => {
+      const { data, error: authErr } = await supabaseAdmin.auth.admin.createUser({
+        phone: canonical,
+        phone_confirm: true,
+        user_metadata: { full_name, role: 'customer' }
       });
+      if (authErr) throw new Error(authErr.message);
+      return data;
+    });
+    try {
+      authData = await createAuth();
     } catch (authErr) {
-      if (/already registered|already exists/i.test(authErr.message || '')) {
-        return error(res, 'A customer with this phone number already exists', 400);
-      }
-      throw authErr;
+      if (!/already registered|already exists/i.test(authErr.message || '')) throw authErr;
+      // The number still has a login but no customer / salesman / driver / admin
+      // profile (left behind by a deleted account): free it and create again.
+      const orphan = await findOrphanLoginByPhone(canonical);
+      if (!orphan) return error(res, 'This phone number is already registered to another account', 400);
+      await supabaseAdmin.auth.admin.deleteUser(orphan.id);
+      authData = await createAuth();
     }
 
     const baseRow = {
