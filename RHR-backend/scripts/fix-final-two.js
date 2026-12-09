@@ -8,7 +8,7 @@ const { supabaseAdmin: sbOld } = require('../src/config/supabase');
 const { createClient } = require('@supabase/supabase-js');
 
 const NEW_URL = 'https://wwjvfdcfcbdmpkwewflm.supabase.co';
-const NEW_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3anZmZGNmY2JkbXBrd2V3ZmxtIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NDk0MDA2NSwiZXhwIjoyMTEwNTE2MDY1fQ.DUD_BGT6y3GkWkMPOS4WmZdfdHblG_43p1BbtDUyd9M';
+const NEW_KEY = process.env.NEW_SUPABASE_SERVICE_ROLE_KEY; // never hard-code keys
 const sbNew = createClient(NEW_URL, NEW_KEY);
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
