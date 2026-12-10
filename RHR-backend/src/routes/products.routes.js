@@ -6,6 +6,7 @@ const { isAdmin }      = require('../middleware/role.middleware');
 
 router.get('/',              authenticate, ctrl.getProducts);
 router.get('/reports/stock', authenticate, isAdmin, ctrl.getStockReport);
+router.get('/deleted',       authenticate, isAdmin, ctrl.getDeletedProducts);
 router.get('/:id',           authenticate, ctrl.getProductById);
 router.post('/',           authenticate, isAdmin, ctrl.createProduct);
 router.put('/:id',         authenticate, isAdmin, ctrl.updateProduct);

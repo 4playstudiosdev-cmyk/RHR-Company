@@ -334,6 +334,8 @@ const deleteInvoice = async (req, res) => {
     if (req.user.role === 'branch_admin' && order.company_id !== req.user.company_id) {
       return error(res, 'Access denied — this order belongs to a different branch', 403);
     }
+    // a double click must not archive (and reverse) the same invoice twice
+    if (order.invoice_deleted_at) return error(res, `Order ${order.order_number} is already deleted.`, 400);
 
     // deleted_invoices first (fails immediately if phase40 hasn't run) —
     // so a request that errors out never silently wipes the invoice with
@@ -438,7 +440,8 @@ const getDeletedInvoices = async (req, res) => {
       select: '*',
       order: 'deleted_at.desc',
     };
-    if (companyId) params.company_id = `eq.${companyId}`;
+    // rows archived before company_id existed carry the city inside original_data
+    if (companyId) params.or = `(company_id.eq.${companyId},and(company_id.is.null,original_data->>company_id.eq.${companyId}))`;
     // company_id is a phase42 addition — fall back to the unscoped list
     // if it hasn't run yet (branch_admin would briefly see every branch's
     // rows until the migration runs, same graceful-degrade pattern used
@@ -447,7 +450,7 @@ const getDeletedInvoices = async (req, res) => {
     try {
       data = await pgrestGet('deleted_invoices', params);
     } catch (e) {
-      const { company_id, ...fallbackParams } = params;
+      const { or, ...fallbackParams } = params;
       data = await pgrestGet('deleted_invoices', fallbackParams);
     }
     data = data || [];

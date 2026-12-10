@@ -850,6 +850,29 @@ async function createChequeRecovery({ companyId, salesmanId, customerId, amount,
 const chequeErr = (res, e) => error(res, e.message, e.status || 500);
 
 // GET /api/v1/recovery/cheques?status=pending|cleared|returned&salesman_id=
+// GET /recovery/deleted?company_id= — recoveries removed from Salesman Recovery (status 'deleted'),
+// with who removed them, when and why. Shown on the Deleted Items page.
+router.get('/deleted', authenticate, isAdmin, async (req, res) => {
+  try {
+    const companyId = resolveCompanyId(req);
+    const rows = await pgrestGet('salesman_recoveries', {
+      select: 'id,company_id,amount,payment_type,payment_method,recovery_date,cheque_number,notes,removed_reason,removed_by,removed_at,customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name),vendor:suppliers!vendor_id(name)',
+      status: 'eq.deleted', order: 'removed_at.desc.nullslast,recovery_date.desc',
+      ...(companyId ? { company_id: `eq.${companyId}` } : {}),
+    });
+    const ids = [...new Set((rows || []).map((r) => r.removed_by).filter(Boolean))];
+    const users = ids.length ? await pgrestGet('users', { select: 'id,full_name', id: `in.(${ids.join(',')})` }).catch(() => []) : [];
+    const name = Object.fromEntries((users || []).map((u) => [u.id, u.full_name]));
+    return success(res, (rows || []).map((r) => ({
+      id: r.id, company_id: r.company_id, amount: Number(r.amount), recovery_date: r.recovery_date,
+      method: r.payment_type === 'cash' && r.payment_method === 'cash_order' ? 'cash_order' : r.payment_type,
+      customer: r.customer?.shop_name || r.customer?.full_name || '—', salesman: r.salesman?.full_name || '—',
+      vendor: r.vendor?.name || null, cheque_number: r.cheque_number || null, notes: r.notes || null,
+      reason: r.removed_reason || null, removed_at: r.removed_at || null, removed_by: name[r.removed_by] || null,
+    })));
+  } catch (err) { return error(res, err.message); }
+});
+
 router.get('/cheques', authenticate, isAdmin, async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);

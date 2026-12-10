@@ -142,6 +142,15 @@ const getStockHistory = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
+// GET /products/deleted?company_id= — products removed from the catalogue (is_active = false)
+const getDeletedProducts = async (req, res) => {
+  try {
+    const companyId = resolveCompanyId(req);
+    const data = await pgrestGet('products', { select: 'id,name,unit,price,stock_quantity,company_id,categories(name)', is_active: 'eq.false', order: 'name.asc', ...(companyId ? { company_id: `eq.${companyId}` } : {}) });
+    return success(res, data || []);
+  } catch (err) { return error(res, err.message); }
+};
+
 const deleteProduct = async (req, res) => {
   try {
     const companyId = req.user.role === 'super_admin'
@@ -163,4 +172,4 @@ const getStockReport = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
-module.exports = { getProducts, getProductById, createProduct, updateProduct, updateStock, addStock, getStockHistory, deleteProduct, getStockReport };
+module.exports = { getProducts, getProductById, createProduct, updateProduct, updateStock, addStock, getStockHistory, getDeletedProducts, deleteProduct, getStockReport };
