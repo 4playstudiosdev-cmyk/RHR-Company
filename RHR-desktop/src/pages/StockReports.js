@@ -22,12 +22,9 @@ const TABS = [
 // different category name here than on the Raw Materials page itself.
 const CATEGORY_LABEL = { binder: 'Cement', filler: 'Sand/Bajri', chemical: 'Chemicals', pigment: 'Pigments', other: 'Other' };
 
-// "IN" for a finished product comes from completed production runs
-// crediting it, "OUT" from quantities sold on customer orders — see
-// products.controller.js's getStockReport for the real data sources
-// (there's no dedicated products movement log, unlike raw materials).
-// "Closing balance" is always the item's current live stock, not derived
-// by summing history, so it's correct even across any gaps in the above.
+// Finished products come from the stock history (product_stock_logs):
+// Opening + In (added / production / transfer) − Out (delivered sales / transfer) = Closing.
+// Closing can be minus when goods were delivered without stock entered.
 export default function StockReports() {
   const toast = useToast();
   const user = getCurrentUser();
@@ -47,6 +44,7 @@ export default function StockReports() {
   const [conversions, setConversions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [historyOf, setHistoryOf] = useState(null);
 
   useEffect(() => {
     loadData();
@@ -71,7 +69,7 @@ export default function StockReports() {
     try {
       const dateParams = { ...(dateFrom ? { from: dateFrom } : {}), ...(dateTo ? { to: dateTo } : {}) };
       const endpoint = activeTab === 'products' ? '/products/reports/stock' : '/production/materials/stock-report';
-      const sumFields = ['stockIn', 'stockOut', 'closingBalance', 'minLevel'];
+      const sumFields = ['opening', 'stockIn', 'stockOut', 'closingBalance', 'minLevel', 'in_production', 'in_manual', 'in_transfer', 'in_returned', 'out_sales', 'out_transfer', 'out_other'];
 
       let data;
       if (selectedCity === 'all') {
@@ -99,10 +97,10 @@ export default function StockReports() {
       if (products.length === 0) { toast.error('Nothing to export.'); return; }
       exportTableToExcel({
         sheetName: 'Finished Products Stock',
-        head: ['Product Name', 'Category', 'Unit', 'Stock In', 'Stock Out', 'Closing Balance', 'Status'],
+        head: ['Product Name', 'Category', 'Unit', 'Opening', 'Produced', 'Added', 'Transfer In', 'Returned', 'Total In', 'Sold', 'Transfer Out', 'Removed', 'Total Out', 'Closing Balance', 'Status'],
         rows: products.map((p) => [
-          p.name, p.category || '—', p.unit, p.stockIn, p.stockOut, p.closingBalance,
-          p.closingBalance > 0 ? 'In Stock' : 'Out of Stock'
+          p.name, p.category || '—', p.unit, p.opening, p.in_production, p.in_manual, p.in_transfer, p.in_returned, p.stockIn,
+          p.out_sales, p.out_transfer, p.out_other, p.stockOut, p.closingBalance, productStatus(p).label
         ]),
         filename: `stock-report-products-${rangeLabel}`
       });
@@ -164,10 +162,12 @@ export default function StockReports() {
       {loading ? (
         <SkeletonTable rows={6} cols={7} />
       ) : activeTab === 'products' ? (
-        <ProductsStockTable products={products} />
+        <ProductsStockTable products={products} onOpen={selectedCity === 'all' ? null : setHistoryOf} />
       ) : (
         <MaterialsStockTable materials={materials} conversionByMaterial={conversionByMaterial} />
       )}
+
+      {historyOf && <StockHistoryModal product={historyOf} from={dateFrom} to={dateTo} onClose={() => setHistoryOf(null)} />}
     </div>
   );
 }
@@ -178,7 +178,16 @@ function materialStatus(m) {
   return { label: 'Good', classes: 'bg-emerald-50 text-emerald-700' };
 }
 
-function ProductsStockTable({ products }) {
+const fmtQ = (n) => Number(n || 0).toLocaleString();
+const subParts = (parts) => parts.filter(([, v]) => Number(v)).map(([l, v]) => `${l} ${fmtQ(v)}`).join(' · ');
+const productStatus = (p) => (p.closingBalance > 0 ? { label: 'In Stock', classes: 'bg-emerald-50 text-emerald-700' }
+  : p.closingBalance < 0 ? { label: 'Short', classes: 'bg-red-100 text-red-700' } : { label: 'Out of Stock', classes: 'bg-red-50 text-red-600' });
+const MOVE_LABEL = { opening: 'Opening stock', manual: 'Stock added', adjustment: 'Adjustment', production: 'Production', production_edit: 'Production corrected',
+  production_revert: 'Production reverted', sale: 'Sale (delivered)', order_edit: 'Delivered order edited', invoice_deleted: 'Invoice deleted — returned',
+  transfer_out: 'Transfer sent', transfer_in: 'Transfer received', earlier: 'Stock entered earlier' };
+
+// Opening + In − Out = Closing (from the stock history). Click a product to see every movement.
+function ProductsStockTable({ products, onOpen }) {
   if (products.length === 0) {
     return (
       <div className="bg-white rounded-2xl shadow-card border border-gray-100">
@@ -188,6 +197,7 @@ function ProductsStockTable({ products }) {
   }
 
   const inStock = products.filter((p) => p.closingBalance > 0).length;
+  const short = products.filter((p) => p.closingBalance < 0).length;
 
   return (
     <div className="bg-white rounded-2xl shadow-card border border-gray-100 overflow-hidden">
@@ -195,40 +205,94 @@ function ProductsStockTable({ products }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-gray-500 bg-gray-50 border-b border-gray-100">
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Product Name</th>
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Category</th>
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Unit</th>
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Stock In</th>
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Stock Out</th>
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Closing Balance</th>
-              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Status</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide">Product Name</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide">Unit</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide text-right">Opening</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide text-right">Stock In</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide text-right">Stock Out</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide text-right">Closing Balance</th>
+              <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide">Status</th>
             </tr>
           </thead>
           <tbody>
-            {products.map((p, i) => (
-              <tr key={p.id} className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/80 transition-colors ${i % 2 === 1 ? 'bg-gray-50/40' : ''}`}>
-                <td className="px-6 py-3.5 font-medium text-navy">{p.name}</td>
-                <td className="px-6 py-3.5 text-gray-600">{p.category || '—'}</td>
-                <td className="px-6 py-3.5 text-gray-600">{p.unit}</td>
-                <td className="px-6 py-3.5 text-right text-emerald-700 font-medium">+{Number(p.stockIn).toLocaleString()}</td>
-                <td className="px-6 py-3.5 text-right text-red-600 font-medium">−{Number(p.stockOut).toLocaleString()}</td>
-                <td className="px-6 py-3.5 text-right font-bold text-navy">{Number(p.closingBalance).toLocaleString()} {p.unit}</td>
-                <td className="px-6 py-3.5">
-                  <span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-semibold ${p.closingBalance > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
-                    {p.closingBalance > 0 ? 'In Stock' : 'Out of Stock'}
-                  </span>
-                </td>
-              </tr>
-            ))}
+            {products.map((p, i) => {
+              const st = productStatus(p);
+              return (
+                <tr key={p.id} onClick={() => onOpen && onOpen(p)} title={onOpen ? 'Click to see every stock movement' : ''}
+                  className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/80 transition-colors ${onOpen ? 'cursor-pointer' : ''} ${i % 2 === 1 ? 'bg-gray-50/40' : ''}`}>
+                  <td className="px-5 py-3 font-medium text-navy">{p.name}<span className="block text-[11px] font-normal text-gray-400">{p.category || ''}</span></td>
+                  <td className="px-5 py-3 text-gray-600">{p.unit}</td>
+                  <td className={`px-5 py-3 text-right ${p.opening < 0 ? 'text-red-600' : 'text-gray-600'}`}>{fmtQ(p.opening)}</td>
+                  <td className="px-5 py-3 text-right text-emerald-700 font-medium">
+                    +{fmtQ(p.stockIn)}
+                    <span className="block text-[11px] font-normal text-gray-400">{subParts([['Prod', p.in_production], ['Added', p.in_manual], ['Transfer', p.in_transfer], ['Returned', p.in_returned]])}</span>
+                  </td>
+                  <td className="px-5 py-3 text-right text-red-600 font-medium">
+                    −{fmtQ(p.stockOut)}
+                    <span className="block text-[11px] font-normal text-gray-400">{subParts([['Sold', p.out_sales], ['Transfer', p.out_transfer], ['Removed', p.out_other]])}</span>
+                  </td>
+                  <td className={`px-5 py-3 text-right font-bold ${p.closingBalance < 0 ? 'text-red-600' : 'text-navy'}`}>{fmtQ(p.closingBalance)} {p.unit}</td>
+                  <td className="px-5 py-3">
+                    <span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-semibold ${st.classes}`}>{st.label}</span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
           <tfoot>
             <tr className="bg-navy">
-              <td colSpan={3} className="px-6 py-3 text-white font-semibold text-sm">Total Products: {products.length}</td>
-              <td colSpan={2} className="px-6 py-3 text-orange font-semibold text-sm">{inStock} In Stock</td>
-              <td colSpan={2} className="px-6 py-3 text-red-300 font-semibold text-sm">{products.length - inStock} Out of Stock</td>
+              <td colSpan={3} className="px-5 py-3 text-white font-semibold text-sm">Total Products: {products.length}</td>
+              <td colSpan={2} className="px-5 py-3 text-orange font-semibold text-sm">{inStock} In Stock</td>
+              <td colSpan={2} className="px-5 py-3 text-red-300 font-semibold text-sm">{products.length - inStock - short} Out of Stock · {short} Short</td>
             </tr>
           </tfoot>
         </table>
+      </div>
+    </div>
+  );
+}
+
+function StockHistoryModal({ product, from, to, onClose }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    api.get(`/products/${product.id}/stock-history`, { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } })
+      .then((r) => setData(r.data.data)).catch((e) => setErr(e.response?.data?.message || 'Failed to load history.'));
+  }, [product.id, from, to]);
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center">
+          <div>
+            <h3 className="font-semibold text-navy">{product.name} — stock history</h3>
+            <p className="text-xs text-gray-500">{from || 'start'} → {to || 'today'}</p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
+        </div>
+        <div className="overflow-auto">
+          {err ? <p className="p-6 text-sm text-red-600">{err}</p> : !data ? <p className="p-6 text-sm text-gray-500">Loading…</p> : (
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-gray-500 bg-gray-50 border-b border-gray-100 text-xs uppercase">
+                <th className="px-4 py-2">Date</th><th className="px-4 py-2">Type</th><th className="px-4 py-2">Detail</th>
+                <th className="px-4 py-2 text-right">In</th><th className="px-4 py-2 text-right">Out</th><th className="px-4 py-2 text-right">Balance</th>
+              </tr></thead>
+              <tbody>
+                <tr className="bg-gray-50/60 border-b border-gray-100"><td className="px-4 py-2" colSpan={5}>Opening balance</td><td className="px-4 py-2 text-right font-semibold">{fmtQ(data.opening)}</td></tr>
+                {data.rows.map((r) => (
+                  <tr key={r.id} className="border-b border-gray-50">
+                    <td className="px-4 py-2 whitespace-nowrap text-gray-500">{new Date(r.date + 'T00:00:00').toLocaleDateString('en-GB')}</td>
+                    <td className="px-4 py-2 whitespace-nowrap">{MOVE_LABEL[r.type] || r.type}</td>
+                    <td className="px-4 py-2 text-gray-500 text-xs">{r.note}</td>
+                    <td className="px-4 py-2 text-right text-emerald-700">{r.in ? `+${fmtQ(r.in)}` : ''}</td>
+                    <td className="px-4 py-2 text-right text-red-600">{r.out ? `−${fmtQ(r.out)}` : ''}</td>
+                    <td className={`px-4 py-2 text-right font-semibold ${r.balance < 0 ? 'text-red-600' : 'text-navy'}`}>{fmtQ(r.balance)}</td>
+                  </tr>
+                ))}
+                <tr className="bg-navy text-white"><td className="px-4 py-2 font-semibold" colSpan={5}>Closing balance</td><td className="px-4 py-2 text-right font-bold">{fmtQ(data.closing)}</td></tr>
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
     </div>
   );

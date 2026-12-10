@@ -97,6 +97,8 @@ async function moveOrderDate(orderId, newDate, companyFilter = {}) {
   if (lines?.length && prev.customer_id) { try { await recalcCustomerLedger(prev.customer_id); } catch (_) {} }
   // a cash order's receipt (recovery + ledger credit + office cash) moves too
   try { await require('./cashOrders.service').moveCashOrderDate(orderId, newDate); } catch (_) {}
+  // the stock that went out with this order (stock history) moves to the new date too
+  try { await pgrestPatch('product_stock_logs', { reference_type: 'eq.order', reference_id: `eq.${orderId}`, movement_type: 'eq.sale' }, { logged_date: newDate }); } catch (_) {}
   return { prev, ledger_lines: (lines || []).length };
 }
 

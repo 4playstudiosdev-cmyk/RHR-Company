@@ -324,16 +324,11 @@ const runProduction = async ({ companyId, userId, recipeId, qtyProduced, date, r
       });
   }
 
-  const { data: finishedProduct } = await supabaseAdmin
-    .from('products')
-    .select('stock_quantity')
-    .eq('id', finishedProductId)
-    .single();
-
-  await supabaseAdmin
-    .from('products')
-    .update({ stock_quantity: Number(finishedProduct.stock_quantity) + Number(qtyProduced) })
-    .eq('id', finishedProductId);
+  // finished bags go INTO product stock (recorded in the stock history)
+  await require('../services/productStock.service').moveProductStock({
+    productId: finishedProductId, delta: Number(qtyProduced), type: 'production', refType: 'production', refId: newProduction?.id || null,
+    note: `Produced — ${recipeLabel}`, date: date || null, userId,
+  });
 
   invalidate(`materials:${companyId}`);
 
@@ -543,11 +538,11 @@ const updateProductionOrderQty = async (req, res) => {
       .select('stock_quantity')
       .eq('id', run.finished_item_id)
       .maybeSingle();
-    if (finishedProduct) {
-      await supabaseAdmin
-        .from('products')
-        .update({ stock_quantity: Math.max(0, Number(finishedProduct.stock_quantity) + (newQty - oldQty)) })
-        .eq('id', run.finished_item_id);
+    if (finishedProduct && newQty !== oldQty) {
+      await require('../services/productStock.service').moveProductStock({
+        productId: run.finished_item_id, delta: newQty - oldQty, type: 'production_edit', refType: 'production', refId: run.id,
+        note: `Production order ${order.order_number} qty corrected (${oldQty} → ${newQty})`, userId: req.user.id,
+      });
     }
 
     await supabaseAdmin.from('productions').update({ qty_produced: newQty }).eq('id', run.id);

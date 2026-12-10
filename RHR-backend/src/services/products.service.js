@@ -169,14 +169,21 @@ async function deleteProduct(id, companyId) {
   return { deleted: true };
 }
 
-// Finished-goods in/out/closing-balance report. "IN" comes from completed
-// production runs crediting this product (productions.finished_item_id —
-// see runProduction in production.controller.js), "OUT" from quantities
-// sold on customer orders (order_items, via each order's created_at for
-// date filtering — order_items itself carries no date/company_id of its
-// own). "Closing balance" must reflect stock as of the end of `to`, not
-// live current stock_quantity — so when `to` is a past date, the balance
-// is rolled back by whatever IN/OUT happened strictly after `to`.
+// Finished-goods stock report, built from the stock history (product_stock_logs):
+//   Opening (everything before `from`) + In − Out (inside the range) = Closing.
+// In  = stock added (Products → Add Stock / opening), production, transfers received, invoices deleted.
+// Out = delivered sales (and their edits), transfers sent, removals / reverted production.
+// Closing may be negative: goods delivered without stock entered.
+async function fetchStockLogs(filter) {
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = await pgrestGet('product_stock_logs', { select: 'id,product_id,quantity,movement_type,logged_date,note,reference_type,reference_id,balance_after,created_at', ...filter, order: 'logged_date.asc,created_at.asc', limit: '1000', offset: String(offset) });
+    rows.push(...(page || []));
+    if (!page || page.length < 1000) break;
+  }
+  return rows;
+}
+
 async function getStockReport({ companyId, from, to }) {
   const products = await pgrestGet('products', {
     select: 'id,name,unit,stock_quantity,categories(name)',
@@ -184,71 +191,51 @@ async function getStockReport({ companyId, from, to }) {
     or: '(is_active.eq.true,is_active.is.null)',
     order: 'name.asc',
   });
-
-  const orderParams = {
-    select: 'created_at,order_items(product_id,quantity)',
-    company_id: `eq.${companyId}`,
-  };
-  if (from) orderParams.created_at = `gte.${from}`;
-  let orders = await pgrestGet('orders', orderParams);
-  if (to) orders = (orders || []).filter((o) => o.created_at <= `${to}T23:59:59`);
-
-  const outByProduct = {};
-  (orders || []).forEach((o) => {
-    (o.order_items || []).forEach((item) => {
-      outByProduct[item.product_id] = (outByProduct[item.product_id] || 0) + Number(item.quantity);
-    });
-  });
-
-  const runParams = {
-    select: 'finished_item_id,qty_produced,date',
-    company_id: `eq.${companyId}`,
-  };
-  if (from) runParams.date = `gte.${from}`;
-  let runs = await pgrestGet('productions', runParams);
-  if (to) runs = (runs || []).filter((r) => r.date <= to);
-
-  const inByProduct = {};
-  (runs || []).forEach((r) => {
-    if (!r.finished_item_id) return;
-    inByProduct[r.finished_item_id] = (inByProduct[r.finished_item_id] || 0) + Number(r.qty_produced);
-  });
-
-  // Roll the live stock_quantity back by whatever IN/OUT happened strictly
-  // after `to`, so picking a past date doesn't still show today's balance.
-  const netAfterByProduct = {};
-  if (to) {
-    const laterOrders = await pgrestGet('orders', {
-      select: 'created_at,order_items(product_id,quantity)',
-      company_id: `eq.${companyId}`,
-      created_at: `gt.${to}T23:59:59`,
-    });
-    (laterOrders || []).forEach((o) => {
-      (o.order_items || []).forEach((item) => {
-        netAfterByProduct[item.product_id] = (netAfterByProduct[item.product_id] || 0) - Number(item.quantity);
-      });
-    });
-
-    const laterRuns = await pgrestGet('productions', {
-      select: 'finished_item_id,qty_produced,date',
-      company_id: `eq.${companyId}`,
-      date: `gt.${to}`,
-    });
-    (laterRuns || []).forEach((r) => {
-      if (!r.finished_item_id) return;
-      netAfterByProduct[r.finished_item_id] = (netAfterByProduct[r.finished_item_id] || 0) + Number(r.qty_produced);
-    });
+  const logs = await fetchStockLogs({ company_id: `eq.${companyId}`, ...(to ? { logged_date: `lte.${to}` } : {}) });
+  const by = {};
+  const row = (id) => (by[id] = by[id] || { opening: 0, in_production: 0, in_manual: 0, in_transfer: 0, in_returned: 0, out_sales: 0, out_transfer: 0, out_other: 0 });
+  for (const l of logs) {
+    const r = row(l.product_id); const q = Number(l.quantity);
+    if (from && l.logged_date < from) { r.opening += q; continue; }
+    const t = l.movement_type;
+    if (q > 0) {
+      if (t === 'production' || t === 'production_edit') r.in_production += q;
+      else if (t === 'transfer_in') r.in_transfer += q;
+      else if (t === 'invoice_deleted' || t === 'order_edit') r.in_returned += q;
+      else r.in_manual += q;
+    } else {
+      if (t === 'sale' || t === 'order_edit') r.out_sales += -q;
+      else if (t === 'transfer_out') r.out_transfer += -q;
+      else r.out_other += -q;
+    }
   }
-
-  return (products || []).map((p) => ({
-    id: p.id,
-    name: p.name,
-    unit: p.unit,
-    category: p.categories?.name || null,
-    stockIn: inByProduct[p.id] || 0,
-    stockOut: outByProduct[p.id] || 0,
-    closingBalance: Number(p.stock_quantity) - (netAfterByProduct[p.id] || 0)
-  }));
+  const r2 = (n) => Math.round(n * 1000) / 1000;
+  return (products || []).map((p) => {
+    const r = row(p.id);
+    const stockIn = r.in_production + r.in_manual + r.in_transfer + r.in_returned;
+    const stockOut = r.out_sales + r.out_transfer + r.out_other;
+    return {
+      id: p.id, name: p.name, unit: p.unit, category: p.categories?.name || null,
+      opening: r2(r.opening),
+      stockIn: r2(stockIn), stockOut: r2(stockOut),
+      in_production: r2(r.in_production), in_manual: r2(r.in_manual), in_transfer: r2(r.in_transfer), in_returned: r2(r.in_returned),
+      out_sales: r2(r.out_sales), out_transfer: r2(r.out_transfer), out_other: r2(r.out_other),
+      closingBalance: r2(r.opening + stockIn - stockOut),
+      current_stock: Number(p.stock_quantity) || 0,
+    };
+  });
 }
 
-module.exports = { getProducts, getProductById, createProduct, updateProduct, updateStock, deleteProduct, getStockReport, sortByMerchandisingOrder };
+// Every movement of one product with a running balance (opening first when `from` is set).
+async function getStockHistory(productId, { from, to } = {}) {
+  const logs = await fetchStockLogs({ product_id: `eq.${productId}`, ...(to ? { logged_date: `lte.${to}` } : {}) });
+  let bal = 0; let opening = 0; const rows = [];
+  for (const l of logs) {
+    const q = Number(l.quantity); bal = Math.round((bal + q) * 1000) / 1000;
+    if (from && l.logged_date < from) { opening = bal; continue; }
+    rows.push({ id: l.id, date: l.logged_date, type: l.movement_type, note: l.note, in: q > 0 ? q : 0, out: q < 0 ? -q : 0, balance: bal, reference_type: l.reference_type, reference_id: l.reference_id });
+  }
+  return { opening, rows, closing: bal };
+}
+
+module.exports = { getProducts, getProductById, createProduct, updateProduct, updateStock, deleteProduct, getStockReport, getStockHistory, sortByMerchandisingOrder };

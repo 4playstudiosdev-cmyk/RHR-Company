@@ -385,6 +385,18 @@ const deleteInvoice = async (req, res) => {
       }
     }
 
+    // A delivered order's goods were taken out of stock — the sale no longer exists, so
+    // they go back (recorded in the stock history as 'invoice deleted').
+    if (order.status === 'delivered') {
+      try {
+        const { moveProductStock } = require('../services/productStock.service');
+        const items = await pgrestGet('order_items', { select: 'product_id,quantity', order_id: `eq.${order.id}` });
+        for (const it of items || []) {
+          if (it.product_id) await moveProductStock({ productId: it.product_id, delta: Number(it.quantity), type: 'invoice_deleted', refType: 'order', refId: order.id, note: `Invoice of order ${order.order_number} deleted — stock returned`, userId: req.user.id });
+        }
+      } catch (e) { console.error('Stock return on invoice delete failed:', e.message); }
+    }
+
     // A deleted order is no longer owed: hard-delete its ledger entries and recalculate
     // the customer's running balances so no trace of the order remains in the ledger.
     // Skipped automatically when the order was never debited (still pending).

@@ -23,6 +23,9 @@ const EMPTY_FORM = {
   sku: '',
   price: '',
   stock_quantity: '',
+  stock_add: '',
+  stock_date: '',
+  stock_note: '',
   unit: '',
   category_id: '',
   image_url: ''
@@ -186,6 +189,9 @@ export default function Products() {
       sku:            product.sku || '',
       price:          product.price ?? '',
       stock_quantity: product.stock_quantity ?? '',
+      stock_add:      '',
+      stock_date:     new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10),
+      stock_note:     '',
       unit:           product.unit || '',
       category_id:    product.category_id || '',
       image_url:      product.image_url || ''
@@ -264,7 +270,8 @@ export default function Products() {
       description:    form.description,
       sku:            form.sku,
       price:          Number(form.price),
-      stock_quantity: Number(form.stock_quantity) || 0,
+      // stock is set only when creating (opening stock); after that it changes via Add Stock
+      ...(!editingProduct ? { stock_quantity: Number(form.stock_quantity) || 0 } : {}),
       unit:           form.unit,
       ...(form.category_id ? { category_id: form.category_id } : {}),
       ...(imageUrl ? { image_url: imageUrl } : {}),
@@ -276,7 +283,13 @@ export default function Products() {
     try {
       if (editingProduct) {
         await api.put(`/products/${editingProduct.id}`, payload);
-        toast.success('Product updated successfully.');
+        const add = selectedCity === 'all' ? 0 : Number(form.stock_add);
+        if (add) {
+          await api.post(`/products/${editingProduct.id}/stock-add`, { quantity: add, date: form.stock_date || undefined, note: form.stock_note || undefined });
+          toast.success(add > 0 ? `Product updated — ${add} added to stock.` : `Product updated — ${-add} removed from stock.`);
+        } else {
+          toast.success('Product updated successfully.');
+        }
       } else {
         await api.post('/products', payload);
         toast.success('Product added successfully.');
@@ -421,14 +434,18 @@ export default function Products() {
                       <td className="px-6 py-3.5 text-gray-600">
                         PKR {Number(product.price).toLocaleString()}
                       </td>
-                      <td className="px-6 py-3.5 text-gray-600">
-                        {product.stock_quantity}
+                      <td className={`px-6 py-3.5 ${Number(product.stock_quantity) < 0 ? 'text-red-600 font-semibold' : 'text-gray-600'}`}>
+                        {Number(product.stock_quantity).toLocaleString()}
                         {product.unit ? ` ${product.unit}` : ''}
                       </td>
                       <td className="px-6 py-3.5">
                         {Number(product.stock_quantity) > 0 ? (
                           <span className="inline-block px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
                             In Stock
+                          </span>
+                        ) : Number(product.stock_quantity) < 0 ? (
+                          <span className="inline-block px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-[11px] font-semibold" title="Delivered more than the stock entered">
+                            Short
                           </span>
                         ) : (
                           <span className="inline-block px-2.5 py-1 rounded-full bg-red-50 text-red-600 text-[11px] font-semibold">
@@ -609,17 +626,63 @@ export default function Products() {
                   className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Stock Quantity</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={form.stock_quantity}
-                  onChange={(e) => setForm({ ...form, stock_quantity: e.target.value })}
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
-                />
-              </div>
+              {!editingProduct ? (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Opening Stock</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.stock_quantity}
+                    onChange={(e) => setForm({ ...form, stock_quantity: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
+                  />
+                </div>
+              ) : selectedCity === 'all' ? (
+                <div className="text-xs text-gray-500 self-end pb-2">Stock: {Number(editingProduct.stock_quantity).toLocaleString()} (all cities). Select a city at the top to add stock.</div>
+              ) : (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Add Stock <span className="text-gray-400 font-normal">(− to remove)</span>
+                  </label>
+                  <input
+                    type="number"
+                    value={form.stock_add}
+                    placeholder="e.g. 500"
+                    onChange={(e) => setForm({ ...form, stock_add: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
+                  />
+                  <p className={`text-xs mt-1 ${Number(editingProduct.stock_quantity) < 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                    Current stock: {Number(editingProduct.stock_quantity).toLocaleString()} {editingProduct.unit || ''}
+                    {Number(form.stock_add) ? ` → ${(Number(editingProduct.stock_quantity) + Number(form.stock_add)).toLocaleString()}` : ''}
+                  </p>
+                </div>
+              )}
             </div>
+
+            {editingProduct && selectedCity !== 'all' && Number(form.stock_add) !== 0 && form.stock_add !== '' && (
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Stock Date</label>
+                  <input
+                    type="date"
+                    value={form.stock_date}
+                    onChange={(e) => setForm({ ...form, stock_date: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Note {Number(form.stock_add) < 0 ? '*' : ''}</label>
+                  <input
+                    type="text"
+                    value={form.stock_note}
+                    required={Number(form.stock_add) < 0}
+                    placeholder={Number(form.stock_add) < 0 ? 'Reason for removing (damaged, count correction…)' : 'e.g. received from factory'}
+                    onChange={(e) => setForm({ ...form, stock_note: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy focus:border-navy transition-shadow"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* ── SKU + UNIT ── */}
             <div className="grid grid-cols-2 gap-4">

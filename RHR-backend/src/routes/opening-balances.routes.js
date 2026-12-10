@@ -147,7 +147,7 @@ router.post('/', authenticate, requireRole('super_admin', 'branch_admin', 'sales
       if (!entity_id || quantity === undefined || quantity === '') {
         return error(res, 'entity_id (product id) and quantity are required', 400);
       }
-      await pgrestPatch('products', { id: `eq.${entity_id}` }, { stock_quantity: Number(quantity) });
+      await require('../services/productStock.service').setProductStock({ productId: entity_id, quantity: Number(quantity), type: 'opening', note: 'Opening stock (Opening Balances page)', userId: req.user.id });
     }
 
     const [data] = await pgrestPost('opening_balances', row);

@@ -1,4 +1,5 @@
 const svc = require('../services/products.service');
+const stockSvc = require('../services/productStock.service');
 const { success, error } = require('../utils/response');
 const { pgrestGet } = require('../utils/directQuery');
 const { featuresOf } = require('../middleware/feature.middleware');
@@ -72,6 +73,9 @@ const createProduct = async (req, res) => {
       unit, category_id, image_url,
       company_id: targetCompanyId
     });
+    if (Number(stock_quantity) && data?.id) {
+      await stockSvc.logProductStock({ productId: data.id, companyId: targetCompanyId, quantity: Number(stock_quantity), balanceAfter: Number(stock_quantity), type: 'opening', note: 'Opening stock (product created)', userId: req.user.id });
+    }
     return success(res, data, 'Product created', 201);
   } catch (err) { return error(res, err.message); }
 };
@@ -87,7 +91,15 @@ const updateProduct = async (req, res) => {
     const companyId = req.user.role === 'super_admin'
       ? (req.query.company_id || null)
       : req.user.company_id;
-    const data = await svc.updateProduct(req.params.id, companyId, req.body);
+    // Stock is never overwritten by the product form — it changes only through
+    // Add Stock / production / sales so the stock history adds up. An old client
+    // still sending a different stock_quantity is recorded as an adjustment.
+    const { stock_quantity, ...fields } = req.body || {};
+    let data = await svc.updateProduct(req.params.id, companyId, fields);
+    if (stock_quantity !== undefined && stock_quantity !== '' && Number(stock_quantity) !== Number(data.stock_quantity)) {
+      await stockSvc.setProductStock({ productId: req.params.id, quantity: Number(stock_quantity), type: 'adjustment', note: 'Stock changed from product edit', userId: req.user.id });
+      data = { ...data, stock_quantity: Number(stock_quantity) };
+    }
     return success(res, data, 'Product updated');
   } catch (err) { return error(res, err.message, 404); }
 };
@@ -99,9 +111,35 @@ const updateStock = async (req, res) => {
     const companyId = req.user.role === 'super_admin'
       ? (req.query.company_id || null)
       : req.user.company_id;
-    const data = await svc.updateStock(req.params.id, companyId, quantity);
-    return success(res, data, 'Stock updated');
+    const own = await svc.getProductById(req.params.id, companyId).catch(() => null);
+    if (!own) return error(res, 'Product not found', 404);
+    await stockSvc.setProductStock({ productId: req.params.id, quantity: Number(quantity), type: 'adjustment', note: req.body.note || 'Stock set manually', userId: req.user.id });
+    return success(res, { ...own, stock_quantity: Number(quantity) }, 'Stock updated');
   } catch (err) { return error(res, err.message, 404); }
+};
+
+// POST /products/:id/stock-add { quantity, date?, note? } — Products panel "Add Stock".
+// + adds bags (Stock In), - removes (adjustment). Recorded in the stock history.
+const addStock = async (req, res) => {
+  try {
+    const qty = Number(req.body.quantity);
+    if (!qty) return error(res, 'Enter a quantity (+ to add, − to remove)', 400);
+    const companyId = req.user.role === 'super_admin' ? (req.query.company_id || null) : req.user.company_id;
+    const own = await svc.getProductById(req.params.id, companyId).catch(() => null);
+    if (!own) return error(res, 'Product not found', 404);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date || '')) ? req.body.date : null;
+    const note = String(req.body.note || '').trim().slice(0, 200) || (qty > 0 ? 'Stock added' : 'Stock removed');
+    const next = await stockSvc.moveProductStock({ productId: own.id, delta: qty, type: qty > 0 ? 'manual' : 'adjustment', note, date, userId: req.user.id });
+    return success(res, { ...own, stock_quantity: next }, qty > 0 ? 'Stock added' : 'Stock removed');
+  } catch (err) { return error(res, err.message); }
+};
+
+// GET /products/:id/stock-history?from=&to= — every stock movement of one product.
+const getStockHistory = async (req, res) => {
+  try {
+    const data = await svc.getStockHistory(req.params.id, req.query);
+    return success(res, data);
+  } catch (err) { return error(res, err.message); }
 };
 
 const deleteProduct = async (req, res) => {
@@ -125,4 +163,4 @@ const getStockReport = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
-module.exports = { getProducts, getProductById, createProduct, updateProduct, updateStock, deleteProduct, getStockReport };
+module.exports = { getProducts, getProductById, createProduct, updateProduct, updateStock, addStock, getStockHistory, deleteProduct, getStockReport };

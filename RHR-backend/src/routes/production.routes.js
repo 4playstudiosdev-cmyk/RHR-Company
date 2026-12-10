@@ -545,20 +545,10 @@ router.delete('/runs/:id', authenticate, isAdmin, async (req, res) => {
     }
 
     // Deduct finished product stock
-    const { data: finishedProduct } = await supabaseAdmin
-      .from('products')
-      .select('stock_quantity')
-      .eq('id', productionRun.finished_item_id)
-      .single();
-
-    await supabaseAdmin
-      .from('products')
-      .update({
-        stock_quantity: Math.max(0,
-          Number(finishedProduct.stock_quantity) - Number(productionRun.qty_produced)
-        )
-      })
-      .eq('id', productionRun.finished_item_id);
+    await require('../services/productStock.service').moveProductStock({
+      productId: productionRun.finished_item_id, delta: -Number(productionRun.qty_produced), type: 'production_revert',
+      refType: 'production', refId: id, note: 'Production run reverted', userId: req.user.id,
+    });
 
     // Delete production lines, then the production record itself (no
     // ON DELETE CASCADE confirmed on this FK, so remove lines explicitly

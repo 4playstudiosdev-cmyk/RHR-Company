@@ -6,6 +6,7 @@ const { MIN_TOTAL_QTY } = require('../utils/orderQtyRules');
 const orderMessages = require('./orderMessages.service');
 const { NAME_SEPARATOR, canonicalColor, isGroutCategory } = require('../utils/groutColors');
 const { notifyUser } = require('./notify.service');
+const { moveProductStock, pkToday } = require('./productStock.service');
 
 // Flat PKR 10 adjustment set on the customer's rate_tier at approval time
 // (see the Rate Tier dialog on Customers.js / auth.service.js's
@@ -652,18 +653,19 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
 }
 
 async function deductDeliveredStock(orderId) {
-  const items = await pgrestGet('order_items', {
-    select: 'product_id,quantity',
-    order_id: `eq.${orderId}`,
-  });
+  // Stock goes out on delivery and is written to the stock history. It may go below
+  // zero (delivered without stock entered) — the minus shows in Products / Stock Report.
+  const [orders, items] = await Promise.all([
+    pgrestGet('orders', { select: 'order_number,order_date', id: `eq.${orderId}` }),
+    pgrestGet('order_items', { select: 'product_id,quantity', order_id: `eq.${orderId}` }),
+  ]);
+  const o = orders?.[0] || {};
+  const already = await pgrestGet('product_stock_logs', { select: 'id', reference_type: 'eq.order', reference_id: `eq.${orderId}`, movement_type: 'eq.sale', limit: '1' }).catch(() => []);
+  if (already?.length) return; // never deduct the same delivery twice
   for (const item of items || []) {
     if (!item.product_id) continue;
-    const products = await pgrestGet('products', { select: 'id,stock_quantity', id: `eq.${item.product_id}` });
-    const product = products?.[0];
-    if (!product) continue;
-    await pgrestPatch('products', { id: `eq.${item.product_id}` }, {
-      stock_quantity: Math.max(0, Number(product.stock_quantity) - Number(item.quantity)),
-    });
+    await moveProductStock({ productId: item.product_id, delta: -Number(item.quantity), type: 'sale', refType: 'order', refId: orderId,
+      note: `Sold — order ${o.order_number || ''} delivered`, date: o.order_date || pkToday() });
   }
 }
 
@@ -678,7 +680,7 @@ async function deductDeliveredStock(orderId) {
 async function updateOrderItems(orderId, companyId, { items = [], removedIds = [], addedItems = [] }) {
   const filter = { id: `eq.${orderId}` };
   if (companyId) filter.company_id = `eq.${companyId}`;
-  const orders = await pgrestGet('orders', { select: 'id,status,customer_id,company_id', ...filter });
+  const orders = await pgrestGet('orders', { select: 'id,status,customer_id,company_id,order_number', ...filter });
   const order = orders?.[0];
   if (!order) throw new Error('Order not found or access denied');
 
@@ -689,14 +691,11 @@ async function updateOrderItems(orderId, companyId, { items = [], removedIds = [
   const itemById = Object.fromEntries((existingItems || []).map((it) => [it.id, it]));
   const isDelivered = order.status === 'delivered';
 
+  // delta = extra quantity sold (+) or given back (-) on an already-delivered order.
   const applyStockDelta = async (productId, delta) => {
     if (!productId || !delta) return;
-    const products = await pgrestGet('products', { select: 'id,stock_quantity', id: `eq.${productId}` });
-    const product = products?.[0];
-    if (!product) return;
-    await pgrestPatch('products', { id: `eq.${productId}` }, {
-      stock_quantity: Math.max(0, Number(product.stock_quantity) - delta),
-    });
+    await moveProductStock({ productId, delta: -delta, type: 'order_edit', refType: 'order', refId: orderId,
+      note: `Delivered order ${order.order_number || ''} edited (${delta > 0 ? '+' : ''}${delta})` });
   };
 
   for (const id of removedIds) {
@@ -715,13 +714,6 @@ async function updateOrderItems(orderId, companyId, { items = [], removedIds = [
     const newQty = Number(quantity);
     const delta = newQty - Number(existing.quantity);
     if (delta === 0) continue;
-
-    if (isDelivered && delta > 0) {
-      const products = await pgrestGet('products', { select: 'stock_quantity', id: `eq.${existing.product_id}` });
-      const available = Number(products?.[0]?.stock_quantity || 0);
-      if (available < delta)
-        throw new Error(`Insufficient stock to increase this line — only ${available} more available`);
-    }
 
     await pgrestPatch('order_items', { id: `eq.${item_id}` }, {
       quantity: newQty,
@@ -751,8 +743,6 @@ async function updateOrderItems(orderId, companyId, { items = [], removedIds = [
     for (const { product_id, quantity } of addedItems) {
       const product = (products || []).find((p) => p.id === product_id);
       if (!product || !quantity || Number(quantity) <= 0) continue;
-      if (isDelivered && Number(product.stock_quantity) < Number(quantity))
-        throw new Error(`Insufficient stock for ${product.name} — only ${product.stock_quantity} available`);
 
       const hasCustomPrice = product_id in customPriceByProduct;
       const unitPrice = hasCustomPrice ? customPriceByProduct[product_id] : Math.max(0, Number(product.price) + tierAdjustment);

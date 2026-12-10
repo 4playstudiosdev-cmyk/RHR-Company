@@ -105,14 +105,8 @@ router.post('/', authenticate, isAdmin, async (req, res) => {
         400
       );
 
-    // Deduct from source branch stock
-    await supabaseAdmin
-      .from('products')
-      .update({
-        stock_quantity: Number(sourceProduct.stock_quantity) - Number(quantity)
-      })
-      .eq('id', product_id)
-      .eq('company_id', from_company_id);
+    // Deduct from source branch stock (recorded in the stock history)
+    await require('../services/productStock.service').moveProductStock({ productId: product_id, delta: -Number(quantity), type: 'transfer_out', refType: 'transfer', note: 'Stock transfer sent to another branch', userId: req.user.id });
 
     // Create transfer record
     const { data: transfer, error: dbErr } = await supabaseAdmin
@@ -182,12 +176,7 @@ router.patch('/:id/receive', authenticate, isAdmin, async (req, res) => {
       );
 
     // Add to destination branch stock
-    await supabaseAdmin
-      .from('products')
-      .update({
-        stock_quantity: Number(destProduct.stock_quantity) + Number(transfer.quantity)
-      })
-      .eq('id', destProduct.id);
+    await require('../services/productStock.service').moveProductStock({ productId: destProduct.id, delta: Number(transfer.quantity), type: 'transfer_in', refType: 'transfer', refId: transfer.id, note: 'Stock transfer received from another branch', userId: req.user.id });
 
     // Mark transfer as received
     const { data: updated } = await supabaseAdmin

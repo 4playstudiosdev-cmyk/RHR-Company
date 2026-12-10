@@ -10,6 +10,8 @@ router.get('/:id',           authenticate, ctrl.getProductById);
 router.post('/',           authenticate, isAdmin, ctrl.createProduct);
 router.put('/:id',         authenticate, isAdmin, ctrl.updateProduct);
 router.patch('/:id/stock', authenticate, isAdmin, ctrl.updateStock);
+router.post('/:id/stock-add', authenticate, isAdmin, ctrl.addStock);
+router.get('/:id/stock-history', authenticate, isAdmin, ctrl.getStockHistory);
 router.delete('/:id',      authenticate, isAdmin, ctrl.deleteProduct);
 
 module.exports = router;
