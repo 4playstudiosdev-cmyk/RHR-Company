@@ -385,124 +385,87 @@ const getRecoveryReport = async (req, res) => {
 };
 
 // GET /reports/cash-complete?from=&to=&company_id=
-// Merges ALL cash-money movement into one chronological list:
-//   1. salesman_recoveries (payment_type=cash, approved)   → Cash IN
-//   2. payments (method=cash, approved, no bank_account)   → Cash IN
-//   3. expenses (method=cash)                              → Cash OUT
-//   4. salesman_cash_closings (approved)                   → Cash OUT (deposited)
+// Cash Report — all the company's physical cash, in two places:
+//   • with salesmen / drivers: cash they collected and haven't deposited yet
+//     (cash recoveries in, deposits out — same rule as Salesman Recovery cash in hand)
+//   • office cash: the "Cash in Hand" account, exactly as on the Bank page
+//     (salesmen's deposits in, cash-with-order payments in, cash expenses out, …)
+// A salesman depositing cash to the office only MOVES cash from one place to the
+// other, so it is listed but changes nothing; only deposits into a bank take cash out.
+// The running balance starts from the cash held before the period (opening).
 const getCashReport = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { from, to } = req.query;
+    const cf = companyId ? `&company_id=eq.${companyId}` : '';
+    const upTo = to ? `&recovery_date=lte.${to}` : '';
 
-    // ── 1. Salesman / driver cash recoveries ──
-    const recParts = [
-      // no FK to drivers — embedding drivers(...) made this whole query fail, so Cash In showed 0
-      'select=id,amount,payment_type,payment_method,driver_id,recovery_date,created_at,notes,salesmen(full_name),users!customer_id(full_name,shop_name)',
-      'payment_type=eq.cash',
-      'status=eq.approved',
-      'order=recovery_date.desc',
-    ];
-    if (companyId) recParts.push(`company_id=eq.${companyId}`);
-    if (from) recParts.push(`recovery_date=gte.${from}`);
-    if (to)   recParts.push(`recovery_date=lte.${to}`);
-    let recoveries = [];
-    try { recoveries = await pgrestGetRaw(`salesman_recoveries?${recParts.join('&')}`); } catch (_) {}
-    // driver names (driver-collected cash) looked up separately
-    const driverIds = [...new Set((recoveries || []).map((r) => r.driver_id).filter(Boolean))];
-    if (driverIds.length) {
-      try {
-        const ds = await pgrestGetRaw(`drivers?select=id,full_name&id=in.(${driverIds.join(',')})`);
-        const byId = Object.fromEntries((ds || []).map((d) => [d.id, d]));
-        recoveries = recoveries.map((r) => ({ ...r, drivers: byId[r.driver_id] || null }));
-      } catch (_) { /* names only */ }
+    const [recoveries, closings, cashAccounts, drivers] = await Promise.all([
+      fetchAllRaw(`salesman_recoveries?select=id,amount,payment_method,driver_id,recovery_date,created_at,notes,salesmen(full_name),users!customer_id(full_name,shop_name)&payment_type=eq.cash&status=eq.approved${cf}${upTo}&order=recovery_date.asc`),
+      fetchAllRaw(`salesman_cash_closings?select=id,amount,deposit_to,bank_account,closing_date,created_at,notes,salesmen(full_name),drivers(full_name)&status=eq.approved${cf}${to ? `&closing_date=lte.${to}` : ''}&order=closing_date.asc`),
+      pgrestGetRaw(`bank_accounts?select=id,account_name,account_number,bank_name,opening_balance,opening_balance_date,company_id,created_at&is_active=eq.true&or=(bank_name.eq.Cash,account_name.ilike.*cash%20in%20hand*)${cf}`).catch(() => []),
+      pgrestGetRaw(`drivers?select=id,full_name${cf}`).catch(() => []),
+    ]);
+    const driverName = Object.fromEntries((drivers || []).map((d) => [d.id, d.full_name]));
+    const { buildAccountLedger } = require('./bank.controller');
+    const office = (await Promise.all((cashAccounts || []).map((a) => buildAccountLedger(a).catch(() => [])))).flat();
+
+    const dayOf = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d) : pkDay(d));
+    const all = [];
+    // Cash collected in the field (cash-with-order money goes straight to office cash — below)
+    for (const r of recoveries || []) {
+      if (r.payment_method === 'cash_order') continue;
+      all.push({
+        date: r.recovery_date || dayOf(r.created_at), type: 'recovery', label: 'Cash Recovery',
+        person: r.salesmen?.full_name || driverName[r.driver_id] || '—',
+        customer: r.users?.shop_name || r.users?.full_name || '—',
+        description: r.notes || 'Cash collected from customer',
+        amount_in: Number(r.amount || 0), amount_out: 0, moved: 0, where: 'field',
+      });
+    }
+    for (const c of closings || []) {
+      const toOffice = c.deposit_to !== 'bank';
+      all.push({
+        date: c.closing_date || dayOf(c.created_at), type: 'deposit',
+        label: toOffice ? 'Deposit to Office' : 'Deposit to Bank',
+        person: c.salesmen?.full_name || c.drivers?.full_name || '—', customer: '—',
+        description: toOffice ? `Handed to office cash${c.notes ? ` · ${c.notes}` : ''}` : `Deposited to bank${c.bank_account ? ` (${c.bank_account})` : ''}${c.notes ? ` · ${c.notes}` : ''}`,
+        // to office: cash only changes hands (salesman → office), total cash stays the same
+        amount_in: 0, amount_out: toOffice ? 0 : Number(c.amount || 0), moved: toOffice ? Number(c.amount || 0) : 0, where: 'field',
+      });
+    }
+    const OFFICE_LABEL = { expense: 'Cash Expense', cash_order_in: 'Cash with Order', cash_vt_in: 'Vendor Transfer (cash)', direct_in: 'Direct Transfer In', direct_out: 'Direct Transfer Out', transfer_in: 'Money In', cheque_in: 'Cheque Cashed' };
+    let officeOpening = 0;
+    for (const e of office) {
+      if (e.type === 'opening') { officeOpening += Number(e.debit || 0) - Number(e.credit || 0); continue; }
+      if (e.type === 'petty_cash_in') continue; // already listed as "Deposit to Office"
+      const day = dayOf(e.date);
+      if (to && day > to) continue;
+      all.push({
+        date: day, type: e.type === 'expense' ? 'expense' : (e.type === 'cash_order_in' ? 'payment' : 'other'),
+        label: OFFICE_LABEL[e.type] || 'Office Cash', person: 'Office', customer: '—',
+        description: e.description || '', amount_in: Number(e.debit || 0), amount_out: Number(e.credit || 0), moved: 0, where: 'office',
+      });
     }
 
-    // ── 2. Old-style payments table (method=cash, no bank account) ──
-    const payParts = [
-      'select=id,amount,created_at,users!customer_id(full_name,shop_name),salesmen!salesman_id(full_name)',
-      'method=eq.cash',
-      'status=eq.approved',
-      'bank_account_id=is.null',
-      'order=created_at.desc',
-    ];
-    if (companyId) payParts.push(`company_id=eq.${companyId}`);
-    if (from) payParts.push(`created_at=gte.${from}T00:00:00`);
-    if (to)   payParts.push(`created_at=lte.${to}T23:59:59`);
-    let oldPayments = [];
-    try { oldPayments = await pgrestGetRaw(`payments?${payParts.join('&')}`); } catch (_) {}
+    const net = (r) => r.amount_in - r.amount_out;
+    const before = all.filter((r) => from && r.date < from);
+    const rows = all.filter((r) => !from || r.date >= from)
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const opening = officeOpening + before.reduce((t, r) => t + net(r), 0);
+    const totalIn = rows.reduce((t, r) => t + r.amount_in, 0);
+    const totalOut = rows.reduce((t, r) => t + r.amount_out, 0);
 
-    // ── 3. Cash expenses (cash OUT) ──
-    const expParts = [
-      'select=id,amount,category,description,expense_date,salesmen(full_name)',
-      'method=eq.cash',
-      'order=expense_date.desc',
-    ];
-    if (companyId) expParts.push(`company_id=eq.${companyId}`);
-    if (from) expParts.push(`expense_date=gte.${from}`);
-    if (to)   expParts.push(`expense_date=lte.${to}`);
-    let expenses = [];
-    try { expenses = await pgrestGetRaw(`expenses?${expParts.join('&')}`); } catch (_) {}
+    // where the closing cash is: with salesmen / drivers vs in the office
+    const fieldEnd = all.filter((r) => r.where === 'field').reduce((t, r) => t + net(r) - r.moved, 0);
+    const officeEnd = officeOpening + all.filter((r) => r.where === 'office').reduce((t, r) => t + net(r), 0)
+      + all.filter((r) => r.moved).reduce((t, r) => t + r.moved, 0);
 
-    // ── 4. Cash deposits / closings (cash OUT — handed to bank or petty cash) ──
-    const closParts = [
-      'select=id,amount,deposit_to,bank_account,closing_date,created_at,salesmen(full_name)',
-      'status=eq.approved',
-      'order=closing_date.desc',
-    ];
-    if (companyId) closParts.push(`company_id=eq.${companyId}`);
-    if (from) closParts.push(`closing_date=gte.${from}`);
-    if (to)   closParts.push(`closing_date=lte.${to}`);
-    let closings = [];
-    try { closings = await pgrestGetRaw(`salesman_cash_closings?${closParts.join('&')}`); } catch (_) {}
-
-    const rows = [
-      ...(recoveries || []).map((r) => ({
-        date:        r.recovery_date || r.created_at,
-        type:        'recovery',
-        label:       'Cash Recovery',
-        person:      r.salesmen?.full_name || r.drivers?.full_name || '—',
-        customer:    r.users?.shop_name || r.users?.full_name || '—',
-        description: r.notes || 'Cash collected from customer',
-        amount_in:   Number(r.amount),
-        amount_out:  0,
-      })),
-      ...(oldPayments || []).map((p) => ({
-        date:        p.created_at,
-        type:        'payment',
-        label:       'Cash Payment',
-        person:      p.salesmen?.full_name || '—',
-        customer:    p.users?.shop_name || p.users?.full_name || '—',
-        description: 'Cash payment (direct)',
-        amount_in:   Number(p.amount),
-        amount_out:  0,
-      })),
-      ...(expenses || []).map((e) => ({
-        date:        e.expense_date,
-        type:        'expense',
-        label:       'Cash Expense',
-        person:      e.salesmen?.full_name || '—',
-        customer:    '—',
-        description: `${e.category}${e.description ? ` — ${e.description}` : ''}`,
-        amount_in:   0,
-        amount_out:  Number(e.amount),
-      })),
-      ...(closings || []).map((c) => ({
-        date:        c.closing_date || c.created_at,
-        type:        'deposit',
-        label:       'Cash Deposit',
-        person:      c.salesmen?.full_name || '—',
-        customer:    '—',
-        description: `Deposited → ${c.deposit_to === 'bank' ? `Bank${c.bank_account ? ` (${c.bank_account})` : ''}` : 'Petty Cash'}`,
-        amount_in:   0,
-        amount_out:  Number(c.amount),
-      })),
-    ].sort((a, b) => new Date(b.date) - new Date(a.date));
-
-    const totalIn  = rows.reduce((s, r) => s + r.amount_in,  0);
-    const totalOut = rows.reduce((s, r) => s + r.amount_out, 0);
-
-    return success(res, { rows, total_in: totalIn, total_out: totalOut, net: totalIn - totalOut });
+    return success(res, {
+      rows, opening_balance: opening, total_in: totalIn, total_out: totalOut,
+      net: totalIn - totalOut, closing_balance: opening + totalIn - totalOut,
+      field_cash: fieldEnd, office_cash: officeEnd,
+    });
   } catch (err) { return error(res, err.message); }
 };
 
