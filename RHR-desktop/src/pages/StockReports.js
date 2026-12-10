@@ -198,6 +198,14 @@ function ProductsStockTable({ products, onOpen }) {
 
   const inStock = products.filter((p) => p.closingBalance > 0).length;
   const short = products.filter((p) => p.closingBalance < 0).length;
+  // bags and kg can't be added together — one total line per unit
+  const byUnit = {};
+  products.forEach((p) => {
+    const u = String(p.unit || '—').toLowerCase();
+    const t = (byUnit[u] = byUnit[u] || { opening: 0, stockIn: 0, stockOut: 0, closing: 0, n: 0 });
+    t.opening += Number(p.opening) || 0; t.stockIn += Number(p.stockIn) || 0; t.stockOut += Number(p.stockOut) || 0; t.closing += Number(p.closingBalance) || 0; t.n += 1;
+  });
+  const unitRows = Object.entries(byUnit).sort((a, b) => b[1].n - a[1].n);
 
   return (
     <div className="bg-white rounded-2xl shadow-card border border-gray-100 overflow-hidden">
@@ -240,6 +248,17 @@ function ProductsStockTable({ products, onOpen }) {
             })}
           </tbody>
           <tfoot>
+            {unitRows.map(([u, t]) => (
+              <tr key={u} className="bg-gray-50 border-t border-gray-200 font-semibold">
+                <td className="px-5 py-2.5 text-navy">Total in {u} <span className="text-xs font-normal text-gray-400">({t.n} products)</span></td>
+                <td className="px-5 py-2.5 text-gray-600">{u}</td>
+                <td className="px-5 py-2.5 text-right text-gray-600">{fmtQ(t.opening)}</td>
+                <td className="px-5 py-2.5 text-right text-emerald-700">+{fmtQ(t.stockIn)}</td>
+                <td className="px-5 py-2.5 text-right text-red-600">−{fmtQ(t.stockOut)}</td>
+                <td className={`px-5 py-2.5 text-right ${t.closing < 0 ? 'text-red-600' : 'text-navy'}`}>{fmtQ(t.closing)} {u}</td>
+                <td />
+              </tr>
+            ))}
             <tr className="bg-navy">
               <td colSpan={3} className="px-5 py-3 text-white font-semibold text-sm">Total Products: {products.length}</td>
               <td colSpan={2} className="px-5 py-3 text-orange font-semibold text-sm">{inStock} In Stock</td>

@@ -116,7 +116,7 @@ const GROUPS = [
   },
   {
     key: 'inventory', label: 'Inventory & Procurement', icon: Boxes,
-    children: ['products', 'production-materials', 'suppliers', 'returns', 'stock-transfers', 'stock-reports']
+    children: ['products', 'production-materials', 'suppliers', 'returns', 'stock-transfers']
   },
   {
     key: 'production', label: 'Production', icon: Factory,
