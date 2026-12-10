@@ -554,7 +554,13 @@ async function debitLedger({ companyId, customerId, amount, description, userId 
 // approved ones, so it counts nowhere) and shows up in Salesman Recovery → Rejected / Deleted
 // with who removed it and why. Deposits (cash closings) are still removed outright.
 async function removeRow(table, row, reason, adminId) {
-  if (table !== 'salesman_recoveries') return pgrestDelete(table, { id: `eq.${row.id}` });
+  if (table !== 'salesman_recoveries') {
+    const deleted = await pgrestDelete(table, { id: `eq.${row.id}` });
+    if (table === 'salesman_cash_closings' && deleted?.length) {
+      await require('../services/deletedRecords.service').archiveDeleted('cash_closing', deleted, { userId: adminId, reason });
+    }
+    return deleted;
+  }
   const base = { status: 'deleted' };
   return pgrestPatch(table, { id: `eq.${row.id}` }, {
     ...base, removed_reason: reason, removed_by: adminId, removed_at: new Date().toISOString(),
@@ -598,7 +604,7 @@ async function deleteEntry(req, res, table, label) {
         } catch (_) {}
         try {
           const exp = await links.findVendorExpense({ companyId: row.company_id, supplierId: row.vendor_id, amount: row.amount, date: expDate, salesmanId: row.salesman_id });
-          if (exp) await pgrestDelete('expenses', { id: `eq.${exp.id}` });
+          if (exp) await require('../services/deletedRecords.service').deleteExpenses({ id: `eq.${exp.id}` }, { userId: req.user.id, reason: `Linked vendor transfer deleted: ${reason}` });
         } catch (_) {}
       }
 
@@ -870,6 +876,43 @@ router.get('/deleted', authenticate, isAdmin, async (req, res) => {
       vendor: r.vendor?.name || null, cheque_number: r.cheque_number || null, notes: r.notes || null,
       reason: r.removed_reason || null, removed_at: r.removed_at || null, removed_by: name[r.removed_by] || null,
     })));
+  } catch (err) { return error(res, err.message); }
+});
+
+// GET /recovery/deleted-records?type=expense|cash_closing&company_id= — hard-deleted expenses
+// and deposits archived in deleted_records (phase86). Empty list if phase86 isn't run yet.
+router.get('/deleted-records', authenticate, isAdmin, async (req, res) => {
+  try {
+    const companyId = resolveCompanyId(req);
+    const type = req.query.type === 'cash_closing' ? 'cash_closing' : 'expense';
+    const rows = await pgrestGet('deleted_records', {
+      select: 'id,company_id,record_type,original_id,amount,record_date,description,original_data,reason,deleted_by,deleted_at',
+      record_type: `eq.${type}`, order: 'deleted_at.desc',
+      ...(companyId ? { company_id: `eq.${companyId}` } : {}),
+    }).catch(() => []);
+    const list = rows || [];
+    const ids = (k) => [...new Set(list.map((r) => r.original_data?.[k]).filter(Boolean))];
+    const lookup = async (table, col, keys) => (keys.length
+      ? Object.fromEntries(((await pgrestGet(table, { select: `id,${col}`, id: `in.(${keys.join(',')})` }).catch(() => [])) || []).map((x) => [x.id, x[col]]))
+      : {});
+    const userIds = [...new Set(list.map((r) => r.deleted_by).filter(Boolean))];
+    const [users, salesmen, drivers, banks] = await Promise.all([
+      lookup('users', 'full_name', userIds),
+      lookup('salesmen', 'full_name', ids('salesman_id')),
+      lookup('drivers', 'full_name', ids('driver_id')),
+      lookup('bank_accounts', 'account_name', ids('bank_account_id')),
+    ]);
+    return success(res, list.map((r) => {
+      const o = r.original_data || {};
+      return {
+        id: r.id, company_id: r.company_id, amount: Number(r.amount || 0), record_date: r.record_date,
+        description: r.description || '—', category: o.category || null,
+        method: o.method || (o.deposit_to || null), status: o.status || null,
+        person: salesmen[o.salesman_id] || drivers[o.driver_id] || null,
+        bank: banks[o.bank_account_id] || o.bank_account || null,
+        reason: r.reason || null, removed_at: r.deleted_at, removed_by: users[r.deleted_by] || null,
+      };
+    }));
   } catch (err) { return error(res, err.message); }
 });
 

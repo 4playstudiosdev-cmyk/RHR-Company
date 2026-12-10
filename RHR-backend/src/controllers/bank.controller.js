@@ -1195,7 +1195,7 @@ const deleteBankAccount = async (req, res) => {
     // 2. Cheques that were cleared into this account
     try { await pgrestDelete('salesman_recoveries', { cleared_bank_account_id: `eq.${id}` }); } catch (_) {}
     // 3. Expenses paid from this account
-    try { await pgrestDelete('expenses', { bank_account_id: `eq.${id}` }); } catch (_) {}
+    try { await require('../services/deletedRecords.service').deleteExpenses({ bank_account_id: `eq.${id}` }, { userId: req.user.id, reason: `Bank account "${rows[0].account_name}" deleted` }); } catch (_) {}
     // 4. The account itself
     await pgrestDelete('bank_accounts', { id: `eq.${id}` });
 

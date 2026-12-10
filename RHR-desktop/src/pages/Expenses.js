@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
-import jsPDF from 'jspdf';
+import jsPDF from 'jspdf';
+
 import { navCityFor } from '../utils/navCity';
 import autoTable from 'jspdf-autotable';
 import { Wallet, Plus, Download, Trash2, Receipt, Camera, Image as ImageIcon, X, Users, List, UserPlus, Search, Info, ChevronDown, ChevronUp } from 'lucide-react';
@@ -570,10 +571,11 @@ export default function Expenses({ initialTab, initialTabToken }) {
   };
 
   const handleDelete = async (expense) => {
-    if (!window.confirm(`Delete this expense — "${expense.description}" (PKR ${Number(expense.amount).toLocaleString()})?`)) return;
+    const reason = window.prompt(`Delete this expense — "${expense.description}" (PKR ${Number(expense.amount).toLocaleString()})?\n\nEnter reason (optional):`);
+    if (reason === null) return;
     setDeletingId(expense.id);
     try {
-      await api.delete(`/expenses/${expense.id}`);
+      await api.delete(`/expenses/${expense.id}`, { data: { reason: reason.trim() } });
       toast.success('Expense deleted.');
       loadExpenses();
     } catch (err) {

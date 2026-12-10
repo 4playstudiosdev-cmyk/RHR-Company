@@ -559,7 +559,7 @@ const deleteLedgerEntry = async (req, res) => {
             // Expense + vendor ledger line of the SAME supplier, amount and day only.
             try {
               const exp = await links.findVendorExpense({ companyId: rec.company_id, supplierId: rec.vendor_id, amount: rec.amount, date: expDate, salesmanId: rec.salesman_id });
-              if (exp) await pgrestDelete('expenses', { id: `eq.${exp.id}` });
+              if (exp) await require('../services/deletedRecords.service').deleteExpenses({ id: `eq.${exp.id}` }, { userId: req.user?.id, reason: 'Linked vendor transfer removed from the customer ledger' });
             } catch (_) {}
             try {
               const line = await links.findSupplierCredit({ supplierId: rec.vendor_id, amount: rec.amount, date: expDate, preferType: 'vendor_transfer' });

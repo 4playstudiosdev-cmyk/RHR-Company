@@ -364,7 +364,9 @@ const deleteExpense = async (req, res) => {
     const filter = { id: `eq.${req.params.id}` };
     if (req.user.role !== 'super_admin') filter.company_id = `eq.${req.user.company_id}`;
 
-    const deleted = await pgrestDelete('expenses', filter);
+    const reason = String(req.body?.reason || req.query?.reason || '').trim();
+    const { deleteExpenses } = require('../services/deletedRecords.service');
+    const deleted = await deleteExpenses(filter, { userId: req.user.id, reason: reason || null });
     const expense = deleted?.[0];
     if (!expense) return error(res, 'Expense not found or access denied', 404);
 

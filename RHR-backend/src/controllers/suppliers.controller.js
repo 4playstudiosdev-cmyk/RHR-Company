@@ -250,7 +250,7 @@ const deleteSupplierLedgerEntry = async (req, res) => {
           companyId: supplier.company_id, supplierId, amount: entryToDelete.amount,
           date: rec?.recovery_date || entryDate, salesmanId: rec?.salesman_id,
         });
-        if (exp) await pgrestDelete('expenses', { id: `eq.${exp.id}` });
+        if (exp) await require('../services/deletedRecords.service').deleteExpenses({ id: `eq.${exp.id}` }, { userId: req.user?.id, reason: 'Linked vendor ledger entry deleted' });
       } catch (_) { /* non-fatal */ }
       if (rec) {
         try {
