@@ -5,14 +5,17 @@ const { isAdmin } = require('../middleware/role.middleware');
 const { pgrestGet, pgrestGetRaw } = require('../utils/directQuery');
 const { success, error } = require('../utils/response');
 
+// Today's date in Pakistan (UTC+5) — the server runs on UTC, so before 5 am PKT
+// new Date() would still give yesterday.
+const pkToday = () => new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
+
 // GET /api/v1/daily-report?date=2026-09-23&company_id=...
 // Full daily operations report — expenses with running balance, salesman
 // recoveries, delivered orders (sales), production, and a summary box.
 // Powers the Daily Report page's on-screen tables and its PDF download.
 router.get('/', authenticate, isAdmin, async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
-    const date = req.query.date || today;
+    const date = req.query.date || pkToday();
     const { company_id } = req.query;
     const companyId = req.user.role === 'branch_admin'
       ? req.user.company_id
@@ -79,18 +82,20 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
         order: 'account_name.asc',
       }).catch(() => []),
 
-      // All approved cash recoveries BEFORE this date (for previous balance + ledger)
+      // Cash collected by salesmen / drivers up to and including this date (cash still in
+      // the field = collected − deposited). Cash-with-order payments never sit with a
+      // salesman, so they are left out — same rule as the Salesman Recovery cash in hand.
       pgrestGetRaw(
-        `salesman_recoveries?select=amount,recovery_date,users!customer_id(full_name,shop_name),salesmen(full_name)&status=eq.approved&payment_type=eq.cash${cf}&recovery_date=lt.${date}&order=recovery_date.asc,created_at.asc`
+        `salesman_recoveries?select=amount,recovery_date,payment_method,users!customer_id(full_name,shop_name),salesmen(full_name)&status=eq.approved&payment_type=eq.cash${cf}&recovery_date=lte.${date}&order=recovery_date.asc,created_at.asc`
       ).catch(() =>
-        pgrestGet('salesman_recoveries', { select: 'amount,recovery_date', status: 'eq.approved', payment_type: 'eq.cash', ...cfObj, recovery_date: `lt.${date}`, order: 'recovery_date.asc' })
-      ),
+        pgrestGet('salesman_recoveries', { select: 'amount,recovery_date,payment_method', status: 'eq.approved', payment_type: 'eq.cash', ...cfObj, recovery_date: `lte.${date}`, order: 'recovery_date.asc' })
+      ).then(rows => (rows || []).filter(r => r.payment_method !== 'cash_order')),
 
-      // All approved cash closings BEFORE this date (for previous balance + ledger)
+      // Approved deposits (cash closings) up to and including this date
       pgrestGetRaw(
-        `salesman_cash_closings?select=amount,closing_date,salesmen(full_name)&status=eq.approved${cf}&closing_date=lt.${date}&order=closing_date.asc,created_at.asc`
+        `salesman_cash_closings?select=amount,closing_date,salesmen(full_name),drivers(full_name)&status=eq.approved${cf}&closing_date=lte.${date}&order=closing_date.asc,created_at.asc`
       ).catch(() =>
-        pgrestGet('salesman_cash_closings', { select: 'amount,closing_date', status: 'eq.approved', ...cfObj, closing_date: `lt.${date}`, order: 'closing_date.asc' })
+        pgrestGet('salesman_cash_closings', { select: 'amount,closing_date', status: 'eq.approved', ...cfObj, closing_date: `lte.${date}`, order: 'closing_date.asc' })
       ),
 
       // Bank expenses for this date (money OUT of each bank account)
@@ -332,24 +337,23 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
     const totalProdKg = productionList.reduce((s, p) => s + (p.total_kg || 0), 0);
     const totalProdCost = productionList.reduce((s, p) => s + p.total_cost, 0);
 
-    // ── Previous cash balance (cash held before this date)
-    const prevCashIn = (prevCashRec || []).reduce((s, r) => s + Number(r.amount || 0), 0);
-    const prevCashOut = (prevCashClose || []).reduce((s, c) => s + Number(c.amount || 0), 0);
-    const previousCashBalance = prevCashIn - prevCashOut;
+    // ── Cash still with salesmen / drivers (collected, not yet deposited)
+    const sumAmt = (rows) => (rows || []).reduce((s, r) => s + Number(r.amount || 0), 0);
+    const fieldCashEnd = sumAmt(prevCashRec) - sumAmt(prevCashClose);
+    const fieldCashStart = sumAmt((prevCashRec || []).filter(r => r.recovery_date < date))
+      - sumAmt((prevCashClose || []).filter(c => c.closing_date < date));
 
-    const netCash = previousCashBalance + totalRecovery - totalExpenses;
-
-    // ── Previous Cash Balance Ledger (all entries that make up the previous balance)
+    // ── Ledger of the cash with salesmen before this date (collections − deposits)
     const prevLedgerEntries = [
-      ...(prevCashRec || []).map(r => ({
+      ...(prevCashRec || []).filter(r => r.recovery_date < date).map(r => ({
         date: r.recovery_date,
         description: `Cash Recovery — ${r.users?.shop_name || r.users?.full_name || 'Customer'}${r.salesmen?.full_name ? ` via ${r.salesmen.full_name}` : ''}`,
         debit: Number(r.amount || 0),
         credit: 0,
       })),
-      ...(prevCashClose || []).map(c => ({
+      ...(prevCashClose || []).filter(c => c.closing_date < date).map(c => ({
         date: c.closing_date,
-        description: `Cash Deposit — ${c.salesmen?.full_name || 'Salesman'}`,
+        description: `Cash Deposit — ${c.salesmen?.full_name || c.drivers?.full_name || 'Salesman'}`,
         debit: 0,
         credit: Number(c.amount || 0),
       })),
@@ -433,6 +437,17 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
     const cashRow = bankDetail.find((b) => b.bank_name === 'Cash');
     const cashInHandNow = cashRow ? cashRow.current_balance : physicalCashInHand;
 
+    // ── Balance = all the company's money: every bank / cash account (same balances as
+    // the Bank page) + cash still with salesmen and drivers. Previous = end of the day
+    // before, Net = end of this day. Recovery and expenses explain most of the change;
+    // the rest (cheques clearing on a later day than their payment date, Direct Transfer
+    // money paid straight to vendors, opening-balance edits) is shown as Other.
+    const accountsEnd = bankDetail.reduce((s, b) => s + Number(b.current_balance || 0), 0);
+    const accountsStart = bankDetail.reduce((s, b) => s + Number(b.current_balance || 0) - Number(b.day_debit || 0) + Number(b.day_credit || 0), 0);
+    const previousCashBalance = accountsStart + fieldCashStart;
+    const netCash = accountsEnd + fieldCashEnd;
+    const otherMovements = netCash - (previousCashBalance + totalRecovery - totalExpenses);
+
     return success(res, {
       date,
       expenses: expenseList,
@@ -443,9 +458,14 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
       bank_detail: bankDetail,
       summary: {
         previous_cash_balance: previousCashBalance,
+        previous_accounts_balance: accountsStart,
+        previous_field_cash: fieldCashStart,
         total_recovery: totalRecovery,
         total_expenses: totalExpenses,
+        other_movements: Math.abs(otherMovements) < 0.5 ? 0 : otherMovements,
         net_cash: netCash,
+        accounts_balance: accountsEnd,
+        field_cash: fieldCashEnd,
         cash_in_hand: cashInHandNow,
         total_production_bags: totalProdBags,
         total_production_kg: totalProdKg,
@@ -463,10 +483,8 @@ router.get('/', authenticate, isAdmin, async (req, res) => {
 // Lightweight endpoint for the sidebar widget — today's recovery vs sales only.
 router.get('/quick-stats', authenticate, isAdmin, async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
-    const companyId = req.user.role === 'branch_admin'
-      ? req.user.company_id
-      : req.user.company_id;
+    const today = pkToday();
+    const companyId = req.user.company_id;
     const cf = companyId ? `&company_id=eq.${companyId}` : '';
     const cfObj = companyId ? { company_id: `eq.${companyId}` } : {};
 

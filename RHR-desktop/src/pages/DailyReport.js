@@ -234,10 +234,11 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
 
   const _mdVal = (data.summary.total_recovery || 0) - (data.summary.total_sales || 0);
   const sumLeft = [
-    ['Previous Cash Balance', fmtPKR(data.summary.previous_cash_balance)],
+    ['Previous Balance', fmtPKR(data.summary.previous_cash_balance)],
     ['+ Total Recovery', fmtPKR(data.summary.total_recovery)],
     ['- Total Expenses', fmtPKR(data.summary.total_expenses)],
-    ['Net Cash', fmtPKR(data.summary.net_cash)],
+    ['+/- Other (cheques cleared, direct transfers)', fmtPKR(data.summary.other_movements || 0)],
+    ['Net Balance', fmtPKR(data.summary.net_cash)],
     ['Market Difference', fmtPKR(Math.abs(_mdVal))],
   ];
   const sumRight = [
@@ -251,7 +252,7 @@ async function buildDailyReportPdf(reportDate, data, cityName) {
 
   let rowY = y + 7;
   sumLeft.forEach(([label, val], i) => {
-    const isMarketDiff = i === 4;
+    const isMarketDiff = label === 'Market Difference';
     doc.setFont('helvetica', isMarketDiff ? 'bold' : 'normal');
     doc.setFontSize(isMarketDiff ? 9 : 8);
     if (isMarketDiff) {
@@ -452,7 +453,7 @@ export default function DailyReport({ setPage, onGoToRecovery, onNavigate, onVie
               { label: 'Previous Balance', value: fmtPKR(s.previous_cash_balance), color: 'text-navy', onClick: openBank, hint: 'View Bank →' },
               { label: 'Total Recovery', value: fmtPKR(s.total_recovery), color: 'text-green-700', onClick: openRecovery(), hint: 'View Recovery History →' },
               { label: 'Total Expenses', value: fmtPKR(s.total_expenses), color: 'text-red-600', onClick: openExpenses, hint: 'View Expenses →' },
-              { label: 'Net Balance', value: fmtPKR(s.net_cash), color: 'text-green-700', onClick: openBank, hint: 'View Bank →' },
+              { label: 'Net Balance', value: fmtPKR(s.net_cash), color: 'text-green-700', onClick: openBank, hint: `Accounts ${fmtPKR(s.accounts_balance ?? 0)} + with salesmen ${fmtPKR(s.field_cash ?? 0)}` },
             ].map((c) => (
               <div
                 key={c.label}
@@ -715,13 +716,23 @@ export default function DailyReport({ setPage, onGoToRecovery, onNavigate, onVie
                   { label: 'Previous Balance', value: fmtPKR(s.previous_cash_balance), normal: true },
                   { label: '+ Total Recovery', value: fmtPKR(s.total_recovery), color: 'text-green-700' },
                   { label: '- Total Expenses', value: fmtPKR(s.total_expenses), color: 'text-red-600' },
+                  ...(s.other_movements ? [{ label: '± Other (cheques cleared, direct transfers)', value: `${s.other_movements > 0 ? '+' : '−'} ${fmtPKR(Math.abs(s.other_movements))}`, color: s.other_movements > 0 ? 'text-green-700' : 'text-red-600' }] : []),
                   { label: 'Net Balance', value: fmtPKR(s.net_cash), bold: true },
+                  { label: 'In bank & cash accounts', value: fmtPKR(s.accounts_balance ?? 0), small: true },
+                  { label: 'With salesmen / drivers (not deposited)', value: fmtPKR(s.field_cash ?? 0), small: true },
                   (() => { const md = s.total_recovery - s.total_sales; return { label: 'Market Difference', value: fmtPKR(Math.abs(md)), bold: true, color: md >= 0 ? 'text-green-700' : 'text-red-600' }; })(),
                 ].map((row) => (
+                  row.small ? (
+                    <div key={row.label} className="flex justify-between items-center pl-4 -mt-1">
+                      <span className="text-xs text-gray-400">{row.label}</span>
+                      <span className="text-xs text-gray-500">{row.value}</span>
+                    </div>
+                  ) : (
                   <div key={row.label} className={`flex justify-between items-center py-1 ${row.bold ? 'border-t border-gray-200 pt-2 mt-1' : ''}`}>
                     <span className={`text-sm ${row.bold ? 'font-bold text-navy' : 'text-gray-600'}`}>{row.label}</span>
                     <span className={`text-sm font-semibold ${row.color || (row.bold ? 'text-navy' : 'text-gray-800')}`}>{row.value}</span>
                   </div>
+                  )
                 ))}
               </div>
             </div>
