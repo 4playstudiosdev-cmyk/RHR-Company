@@ -4,8 +4,11 @@ import api, { getCurrentUser } from '../services/api';
 import PageHeader from '../components/PageHeader';
 import Button from '../components/Button';
 import CityFilter from '../components/CityFilter';
+import { CITY_IDS } from '../utils/multiCityFetch';
+import { navCityFor } from '../utils/navCity';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+// Today in Pakistan time (UTC+5), not UTC — before 5 am UTC is still yesterday.
+const todayISO = () => new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
 const fmtPKR = (n) => `Rs ${Number(n || 0).toLocaleString()}`;
 
 function Section({ title, children }) {
@@ -28,7 +31,7 @@ function NoData({ msg }) {
 export default function MarketDifference({ setPage }) {
   const user = getCurrentUser();
   const [reportDate, setReportDate] = useState(todayISO);
-  const [companyId, setCompanyId] = useState(user?.role === 'super_admin' ? '' : (user?.company_id || ''));
+  const [companyId, setCompanyId] = useState(navCityFor(user) || (user?.role === 'super_admin' ? '1e5962c6-33a7-460b-913e-9e08db46973a' : (user?.companyId || '')));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -37,11 +40,21 @@ export default function MarketDifference({ setPage }) {
     setLoading(true);
     setError(null);
     try {
-      const params = { date: reportDate };
-      if (companyId) params.company_id = companyId;
-      const res = await api.get('/daily-report', { params });
-      if (res.data.success) setData(res.data.data);
-      else setError(res.data.message || 'Failed to load');
+      // All Cities: the report is per branch, so load each city and add them up.
+      const ids = companyId === 'all' ? CITY_IDS : [companyId || undefined];
+      const results = await Promise.all(ids.map((id) => api.get('/daily-report', { params: { date: reportDate, ...(id ? { company_id: id } : {}) } })));
+      const bad = results.find((r) => !r.data.success);
+      if (bad) { setError(bad.data.message || 'Failed to load'); return; }
+      const parts = results.map((r) => r.data.data);
+      const renumber = (rows) => rows.map((row, i) => ({ ...row, sno: i + 1 }));
+      setData({
+        sales: renumber(parts.flatMap((d) => d.sales || [])),
+        recovery: renumber(parts.flatMap((d) => d.recovery || [])),
+        summary: {
+          total_sales: parts.reduce((t, d) => t + Number(d.summary?.total_sales || 0), 0),
+          total_recovery: parts.reduce((t, d) => t + Number(d.summary?.total_recovery || 0), 0),
+        },
+      });
     } catch (e) {
       setError(e.response?.data?.message || e.message || 'Failed to load');
     } finally {
@@ -62,25 +75,27 @@ export default function MarketDifference({ setPage }) {
   // Group recovery by salesman
   const recoveryBySalesman = {};
   recovery.forEach((r) => {
-    if (!recoveryBySalesman[r.salesman]) {
-      recoveryBySalesman[r.salesman] = { salesman: r.salesman, salesman_id: r.salesman_id, customers: 0, amount: 0 };
+    const key = r.salesman_id || r.salesman || 'office';
+    if (!recoveryBySalesman[key]) {
+      recoveryBySalesman[key] = { key, salesman: r.salesman || 'Office', salesman_id: r.salesman_id, customerSet: new Set(), payments: 0, amount: 0 };
     }
-    recoveryBySalesman[r.salesman].customers += 1;
-    recoveryBySalesman[r.salesman].amount += Number(r.amount);
+    recoveryBySalesman[key].customerSet.add(r.customer_id || r.customer);
+    recoveryBySalesman[key].payments += 1;
+    recoveryBySalesman[key].amount += Number(r.amount);
   });
-  const recoveryRows = Object.values(recoveryBySalesman).sort((a, b) => b.amount - a.amount);
+  const recoveryRows = Object.values(recoveryBySalesman)
+    .map((r) => ({ ...r, customers: r.customerSet.size }))
+    .sort((a, b) => b.amount - a.amount);
 
   return (
     <div className="p-6">
       <PageHeader
         title="Market Difference"
-        subtitle="Today's delivered orders vs recovery collected"
+        subtitle="Delivered orders vs recovery collected on the selected day"
         icon={TrendingUp}
         action={
           <div className="flex items-center gap-2 flex-wrap">
-            {user?.role === 'super_admin' && (
-              <CityFilter value={companyId} onChange={setCompanyId} />
-            )}
+            <CityFilter selectedCity={companyId} onChange={setCompanyId} />
             <div className="flex items-center gap-1.5 border border-gray-200 rounded-xl px-3 py-2 bg-white">
               <Calendar size={14} className="text-navy" />
               <input
@@ -144,7 +159,7 @@ export default function MarketDifference({ setPage }) {
                   </thead>
                   <tbody>
                     {sales.map((s) => (
-                      <tr key={s.sno} className="border-b border-gray-50 hover:bg-gray-50/60">
+                      <tr key={s.order_id || s.sno} className="border-b border-gray-50 hover:bg-gray-50/60">
                         <td className="px-4 py-2.5 text-gray-400">{s.sno}</td>
                         <td className="px-4 py-2.5 font-mono text-xs text-navy">{s.order_number}</td>
                         <td className="px-4 py-2.5 font-medium">{s.customer}</td>
@@ -171,24 +186,25 @@ export default function MarketDifference({ setPage }) {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-gray-50 border-b border-gray-100 text-xs text-gray-500 font-semibold">
-                      {['SNo', 'Salesman', 'Customers', 'Total Recovery'].map(h => (
+                      {['SNo', 'Salesman', 'Customers', 'Payments', 'Total Recovery'].map(h => (
                         <th key={h} className={`px-4 py-2.5 ${h === 'Total Recovery' ? 'text-right' : 'text-left'}`}>{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {recoveryRows.map((r, i) => (
-                      <tr key={r.salesman} className="border-b border-gray-50 hover:bg-gray-50/60">
+                      <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50/60">
                         <td className="px-4 py-2.5 text-gray-400">{i + 1}</td>
                         <td className="px-4 py-2.5 font-medium text-navy">{r.salesman}</td>
                         <td className="px-4 py-2.5 text-gray-500">{r.customers} customer{r.customers !== 1 ? 's' : ''}</td>
+                        <td className="px-4 py-2.5 text-gray-500">{r.payments}</td>
                         <td className="px-4 py-2.5 text-right font-semibold text-green-700">{fmtPKR(r.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr className="bg-navy">
-                      <td colSpan={3} className="px-4 py-2.5 text-white font-bold text-xs">GRAND TOTAL</td>
+                      <td colSpan={4} className="px-4 py-2.5 text-white font-bold text-xs">GRAND TOTAL</td>
                       <td className="px-4 py-2.5 text-right text-white font-bold">{fmtPKR(totalRecovery)}</td>
                     </tr>
                   </tfoot>
