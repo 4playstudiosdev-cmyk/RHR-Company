@@ -58,6 +58,13 @@ const companyFilter = (req) => {
 
 const between = (field, from, to) => ({ and: `(${field}.gte.${from}T00:00:00,${field}.lte.${to}T23:59:59)` });
 
+// SALES rule used everywhere (cards, Daily Report, Sales Report): DELIVERED orders,
+// invoice not deleted, on their order date (or the day they were last updated if no order date).
+const deliveredIn = (from, to) => ({
+  status: 'eq.delivered', invoice_deleted_at: 'is.null',
+  or: `(and(order_date.gte.${from},order_date.lte.${to}),and(order_date.is.null,updated_at.gte.${from}T00:00:00,updated_at.lte.${to}T23:59:59))`,
+});
+
 // PostgREST returns at most 1000 rows per request — page through for
 // tables that can outgrow that (ledger entries, orders).
 async function fetchAll(table, params) {
@@ -211,7 +218,7 @@ router.get('/top-products', authenticate, isAdmin, async (req, res) => {
     const [orders, products] = await Promise.all([
       fetchAll('orders', {
         select: 'id,order_items(product_id,product_name,quantity,subtotal)',
-        status: NOT_SALES, invoice_deleted_at: 'is.null', ...between('created_at', from, to), ...cf,
+        ...deliveredIn(from, to), ...cf,
       }),
       pgrestGet('products', { select: 'id,name,image_url,unit', ...cf }),
     ]);
@@ -249,7 +256,7 @@ router.get('/top-clients', authenticate, isAdmin, async (req, res) => {
     const sort = ['sales', 'recovery', 'outstanding'].includes(req.query.sort) ? req.query.sort : 'sales';
 
     const [orders, receipts, outstandingMap, customers] = await Promise.all([
-      fetchAll('orders', { select: 'customer_id,total_amount', status: NOT_SALES, invoice_deleted_at: 'is.null', ...between('created_at', from, to), ...cf }),
+      fetchAll('orders', { select: 'customer_id,total_amount', ...deliveredIn(from, to), ...cf }),
       approvedReceipts(cf, from, to),
       outstandingByCustomer(cf),
       pgrestGet('users', { select: 'id,full_name,shop_name,city,area', role: 'eq.customer', is_active: 'eq.true', ...cf }),
@@ -341,15 +348,15 @@ router.get('/calendar', authenticate, isAdmin, async (req, res) => {
 
     const [delivered, receipts] = await Promise.all([
       pgrestGet('orders', {
-        select: 'id,order_number,total_amount,updated_at,users!customer_id(full_name,shop_name)',
-        status: 'eq.delivered', invoice_deleted_at: 'is.null', ...between('updated_at', from, to), order: 'updated_at.desc', ...cf,
+        select: 'id,order_number,total_amount,order_date,updated_at,users!customer_id(full_name,shop_name)',
+        ...deliveredIn(from, to), order: 'updated_at.desc', ...cf,
       }),
       approvedReceipts(cf, from, to),
     ]);
 
     const events = [
       ...(delivered || []).map((o) => ({
-        id: `ord-${o.id}`, type: 'delivered', date: String(o.updated_at).slice(0, 10), at: o.updated_at,
+        id: `ord-${o.id}`, type: 'delivered', date: o.order_date || String(o.updated_at).slice(0, 10), at: o.order_date ? `${o.order_date}T12:00:00` : o.updated_at,
         title: `Delivered ${o.order_number}`, subtitle: displayName(o.users), amount: Number(o.total_amount) || 0,
       })),
       ...receipts.map((r) => ({

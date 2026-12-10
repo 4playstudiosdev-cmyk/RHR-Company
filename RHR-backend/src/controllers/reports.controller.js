@@ -261,7 +261,7 @@ const getSaleReport = async (req, res) => {
 };
 
 // GET /reports/customer-summary — per customer: delivered sales, recoveries that
-// count (approved; cheques once cleared), and the ledger balance (same as Outstanding).
+// count (approved — a cheque is approved when it clears; same as the ledger), and the ledger balance (same as Outstanding).
 const getCustomerSummary = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
@@ -275,7 +275,7 @@ const getCustomerSummary = async (req, res) => {
     ]);
     const sales = {}, recovered = {};
     orders.forEach((o) => { sales[o.customer_id] = (sales[o.customer_id] || 0) + Number(o.total_amount); });
-    recs.filter((r) => r.payment_type !== 'cheque' || r.cheque_status === 'cleared').forEach((r) => { recovered[r.customer_id] = (recovered[r.customer_id] || 0) + Number(r.amount); });
+    recs.forEach((r) => { recovered[r.customer_id] = (recovered[r.customer_id] || 0) + Number(r.amount); });
     pays.forEach((p) => { recovered[p.customer_id] = (recovered[p.customer_id] || 0) + Number(p.amount); });
     return success(res, customers.map((c) => ({
       customer_id: c.id, full_name: c.full_name, shop_name: c.shop_name, phone: c.phone,
@@ -361,7 +361,7 @@ const getRecoveryReport = async (req, res) => {
     ]);
     const A = Object.fromEntries(accts.map((a) => [a.id, a.account_name]));
     const kind = (r) => (r.payment_type === 'cheque' ? 'cheque' : r.payment_type === 'vendor_transfer' ? 'vendor_transfer' : r.payment_type === 'cash' ? (r.payment_method === 'cash_order' ? 'cash_order' : 'cash') : 'bank_transfer');
-    const state = (r) => (r.payment_type === 'cheque' && r.status === 'approved' ? (r.cheque_status === 'cleared' ? 'cleared' : 'pending') : r.status);
+    const state = (r) => (r.payment_type === 'cheque' && r.status === 'approved' && r.cheque_status === 'cleared' ? 'cleared' : r.status);
     let rows = recs.map((r) => {
       const k = kind(r);
       const to = k === 'cash' ? 'Salesman cash' : k === 'cash_order' ? 'Office Cash in Hand'
