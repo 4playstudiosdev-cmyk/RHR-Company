@@ -73,3 +73,5 @@ RHR-frontend/android/build/
 
 # --- WhatsApp bot (separate project) ---
 RHR-whatsapp-bot/
+
+CLAUDE.local.md

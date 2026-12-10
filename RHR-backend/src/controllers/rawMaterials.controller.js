@@ -552,7 +552,7 @@ const getStockReport = async (req, res) => {
       r[k] += k.startsWith('out') ? -q : q;
     }
     const r3 = (n) => Math.round(n * 1000) / 1000;
-    const data = (materials || []).filter((m) => m.is_active !== false || by[m.id]).map((m) => {
+    const data = (materials || []).filter((m) => m.is_active !== false).map((m) => {
       const r = by[m.id] || { opening: 0, in_purchase: 0, in_added: 0, in_returned: 0, out_production: 0, out_other: 0 };
       const stockIn = r.in_purchase + r.in_added + r.in_returned;
       const stockOut = r.out_production + r.out_other;
