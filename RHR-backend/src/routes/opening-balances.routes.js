@@ -140,7 +140,11 @@ router.post('/', authenticate, requireRole('super_admin', 'branch_admin', 'sales
       if (!entity_id || quantity === undefined || quantity === '') {
         return error(res, 'entity_id (raw material id) and quantity are required', 400);
       }
+      const prevMat = (await pgrestGet('raw_materials', { select: 'stock,company_id', id: `eq.${entity_id}` }))?.[0];
       await pgrestPatch('raw_materials', { id: `eq.${entity_id}` }, { stock: Number(quantity) });
+      if (prevMat && Number(quantity) !== Number(prevMat.stock)) {
+        await pgrestPost('raw_material_stock_logs', { material_id: entity_id, company_id: prevMat.company_id, quantity: Number(quantity) - Number(prevMat.stock), note: 'Opening stock (Opening Balances page)', logged_date: new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10), created_by: req.user.id }).catch(() => {});
+      }
     }
 
     if (entity_type === 'finished_good') {

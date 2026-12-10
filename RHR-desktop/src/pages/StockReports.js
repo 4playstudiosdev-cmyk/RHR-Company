@@ -69,7 +69,7 @@ export default function StockReports() {
     try {
       const dateParams = { ...(dateFrom ? { from: dateFrom } : {}), ...(dateTo ? { to: dateTo } : {}) };
       const endpoint = activeTab === 'products' ? '/products/reports/stock' : '/production/materials/stock-report';
-      const sumFields = ['opening', 'stockIn', 'stockOut', 'closingBalance', 'minLevel', 'in_production', 'in_manual', 'in_transfer', 'in_returned', 'out_sales', 'out_transfer', 'out_other'];
+      const sumFields = ['opening', 'stockIn', 'stockOut', 'closingBalance', 'minLevel', 'in_production', 'in_manual', 'in_transfer', 'in_returned', 'out_sales', 'out_transfer', 'out_other', 'in_purchase', 'in_added', 'out_production'];
 
       let data;
       if (selectedCity === 'all') {
@@ -108,9 +108,9 @@ export default function StockReports() {
       if (materials.length === 0) { toast.error('Nothing to export.'); return; }
       exportTableToExcel({
         sheetName: 'Raw Materials Stock',
-        head: ['Material Name', 'Category', 'Unit', 'Stock In', 'Stock Out', 'Closing Balance', 'Min Level', 'Status'],
+        head: ['Material Name', 'Category', 'Unit', 'Opening', 'Bought', 'Added', 'Returned', 'Total In', 'Used in Production', 'Removed', 'Total Out', 'Closing Balance', 'Min Level', 'Status'],
         rows: materials.map((m) => [
-          m.name, CATEGORY_LABEL[m.category] || m.category || '—', m.unit, m.stockIn, m.stockOut, m.closingBalance, m.minLevel,
+          m.name, CATEGORY_LABEL[m.category] || m.category || '—', m.unit, m.opening, m.in_purchase, m.in_added, m.in_returned, m.stockIn, m.out_production, m.out_other, m.stockOut, m.closingBalance, m.minLevel,
           materialStatus(m).label
         ]),
         filename: `stock-report-materials-${rangeLabel}`
@@ -164,10 +164,10 @@ export default function StockReports() {
       ) : activeTab === 'products' ? (
         <ProductsStockTable products={products} onOpen={selectedCity === 'all' ? null : setHistoryOf} />
       ) : (
-        <MaterialsStockTable materials={materials} conversionByMaterial={conversionByMaterial} />
+        <MaterialsStockTable materials={materials} conversionByMaterial={conversionByMaterial} onOpen={selectedCity === 'all' ? null : (m) => setHistoryOf({ ...m, kind: 'materials' })} />
       )}
 
-      {historyOf && <StockHistoryModal product={historyOf} from={dateFrom} to={dateTo} onClose={() => setHistoryOf(null)} />}
+      {historyOf && <StockHistoryModal product={historyOf} kind={historyOf.kind || 'products'} from={dateFrom} to={dateTo} onClose={() => setHistoryOf(null)} />}
     </div>
   );
 }
@@ -184,7 +184,8 @@ const productStatus = (p) => (p.closingBalance > 0 ? { label: 'In Stock', classe
   : p.closingBalance < 0 ? { label: 'Short', classes: 'bg-red-100 text-red-700' } : { label: 'Out of Stock', classes: 'bg-red-50 text-red-600' });
 const MOVE_LABEL = { opening: 'Opening stock', manual: 'Stock added', adjustment: 'Adjustment', production: 'Production', production_edit: 'Production corrected',
   production_revert: 'Production reverted', sale: 'Sale (delivered)', order_edit: 'Delivered order edited', invoice_deleted: 'Invoice deleted — returned',
-  transfer_out: 'Transfer sent', transfer_in: 'Transfer received', earlier: 'Stock entered earlier' };
+  transfer_out: 'Transfer sent', transfer_in: 'Transfer received', earlier: 'Stock entered earlier',
+  in_purchase: 'Purchase', in_added: 'Stock added', in_returned: 'Returned', out_production: 'Used in production', out_other: 'Removed' };
 
 // Opening + In − Out = Closing (from the stock history). Click a product to see every movement.
 function ProductsStockTable({ products, onOpen }) {
@@ -271,13 +272,14 @@ function ProductsStockTable({ products, onOpen }) {
   );
 }
 
-function StockHistoryModal({ product, from, to, onClose }) {
+function StockHistoryModal({ product, from, to, onClose, kind = 'products' }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   useEffect(() => {
-    api.get(`/products/${product.id}/stock-history`, { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } })
+    const url = kind === 'materials' ? `/production/materials/${product.id}/stock-history` : `/products/${product.id}/stock-history`;
+    api.get(url, { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } })
       .then((r) => setData(r.data.data)).catch((e) => setErr(e.response?.data?.message || 'Failed to load history.'));
-  }, [product.id, from, to]);
+  }, [product.id, from, to, kind]);
   return (
     <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
@@ -317,7 +319,7 @@ function StockHistoryModal({ product, from, to, onClose }) {
   );
 }
 
-function MaterialsStockTable({ materials, conversionByMaterial = {} }) {
+function MaterialsStockTable({ materials, conversionByMaterial = {}, onOpen }) {
   if (materials.length === 0) {
     return (
       <div className="bg-white rounded-2xl shadow-card border border-gray-100">
@@ -338,6 +340,7 @@ function MaterialsStockTable({ materials, conversionByMaterial = {} }) {
               <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Material Name</th>
               <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Category</th>
               <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide">Unit</th>
+              <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Opening</th>
               <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Stock In</th>
               <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Stock Out</th>
               <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wide text-right">Closing Balance</th>
@@ -349,13 +352,21 @@ function MaterialsStockTable({ materials, conversionByMaterial = {} }) {
             {materials.map((m, i) => {
               const status = materialStatus(m);
               return (
-                <tr key={m.id} className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/80 transition-colors ${i % 2 === 1 ? 'bg-gray-50/40' : ''}`}>
+                <tr key={m.id} onClick={() => onOpen && onOpen(m)} title={onOpen ? 'Click to see every stock movement' : ''}
+                  className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/80 transition-colors ${onOpen ? 'cursor-pointer' : ''} ${i % 2 === 1 ? 'bg-gray-50/40' : ''}`}>
                   <td className="px-6 py-3.5 font-medium text-navy">{m.name}</td>
                   <td className="px-6 py-3.5 text-gray-600">{CATEGORY_LABEL[m.category] || m.category}</td>
                   <td className="px-6 py-3.5 text-gray-600">{m.unit}</td>
-                  <td className="px-6 py-3.5 text-right text-emerald-700 font-medium">+{Number(m.stockIn).toLocaleString()}</td>
-                  <td className="px-6 py-3.5 text-right text-red-600 font-medium">−{Number(m.stockOut).toLocaleString()}</td>
-                  <td className="px-6 py-3.5 text-right font-bold text-navy">
+                  <td className={`px-6 py-3.5 text-right ${m.opening < 0 ? 'text-red-600' : 'text-gray-600'}`}>{fmtQ(m.opening)}</td>
+                  <td className="px-6 py-3.5 text-right text-emerald-700 font-medium">
+                    +{fmtQ(m.stockIn)}
+                    <span className="block text-[11px] font-normal text-gray-400">{subParts([['Bought', m.in_purchase], ['Added', m.in_added], ['Returned', m.in_returned]])}</span>
+                  </td>
+                  <td className="px-6 py-3.5 text-right text-red-600 font-medium">
+                    −{fmtQ(m.stockOut)}
+                    <span className="block text-[11px] font-normal text-gray-400">{subParts([['Production', m.out_production], ['Removed', m.out_other]])}</span>
+                  </td>
+                  <td className={`px-6 py-3.5 text-right font-bold ${m.closingBalance < 0 ? 'text-red-600' : 'text-navy'}`}>
                     {Number(m.closingBalance).toLocaleString()} {m.unit}
                     {conversionByMaterial[m.id] && (
                       <span className="block text-[11px] font-normal text-gray-400">
@@ -375,7 +386,7 @@ function MaterialsStockTable({ materials, conversionByMaterial = {} }) {
           </tbody>
           <tfoot>
             <tr className="bg-navy">
-              <td colSpan={3} className="px-6 py-3 text-white font-semibold text-sm">Total Materials: {materials.length}</td>
+              <td colSpan={4} className="px-6 py-3 text-white font-semibold text-sm">Total Materials: {materials.length}</td>
               <td colSpan={3} className="px-6 py-3 text-orange font-semibold text-sm">{lowStock} Low Stock</td>
               <td colSpan={2} className="px-6 py-3 text-red-300 font-semibold text-sm">{outOfStock} Out of Stock</td>
             </tr>

@@ -92,6 +92,15 @@ const getDeletedMaterials = async (req, res) => {
 // intermittently thrown a spurious empty-result/RLS error on Railway for
 // this same table's reads (already fixed in getMaterials above) and
 // writes elsewhere in the codebase.
+const pkToday = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+// Stock-history line for a raw material whose stock was already changed. Never fails the caller.
+async function logRawStock({ materialId, companyId, quantity, note, date = null, userId = null }) {
+  if (!Number(quantity)) return;
+  try {
+    await pgrestPost('raw_material_stock_logs', { material_id: materialId, company_id: companyId, quantity: Number(quantity), note, logged_date: date || pkToday(), created_by: userId });
+  } catch (e) { console.error('raw_material_stock_logs write failed:', e.message); }
+}
+
 const createMaterial = async (req, res) => {
   try {
     const { name, category, unit, stock, min_level, cost_per_unit } = req.body;
@@ -118,6 +127,8 @@ const createMaterial = async (req, res) => {
       [data] = await pgrestPost('raw_materials', row);
     }
 
+    if (row.stock && data?.id) await logRawStock({ materialId: data.id, companyId: row.company_id, quantity: row.stock, note: 'Opening stock (material created)', userId: req.user.id });
+
     invalidate('materials:');
     return success(res, data, 'Material added', 201);
   } catch (err) { return error(res, err.message); }
@@ -138,6 +149,9 @@ const updateMaterial = async (req, res) => {
       min_level: min_level !== undefined ? Number(min_level) : undefined
     };
 
+    // stock typed in the edit form is recorded as the difference, so the stock history still adds up
+    const before = stock !== undefined ? (await pgrestGet('raw_materials', { select: 'id,stock,company_id', ...filter }))?.[0] : null;
+
     let data;
     try {
       // cost_per_unit is a phase36 addition — fall back to the plain
@@ -150,6 +164,9 @@ const updateMaterial = async (req, res) => {
       data = await pgrestPatch('raw_materials', filter, body);
     }
     if (!data?.[0]) return error(res, 'Material not found or access denied', 404);
+    if (before && Number(stock) !== Number(before.stock)) {
+      await logRawStock({ materialId: before.id, companyId: before.company_id, quantity: Number(stock) - Number(before.stock), note: `Stock changed from material edit (${Number(before.stock).toLocaleString()} → ${Number(stock).toLocaleString()})`, userId: req.user.id });
+    }
 
     invalidate('materials:');
     return success(res, data[0], 'Material updated');
@@ -211,7 +228,7 @@ const addStock = async (req, res) => {
       company_id:  req.user.company_id,
       quantity:    delta,
       note:        [note, convertedNote].filter(Boolean).join(' — ') || null,
-      logged_date: date || new Date().toISOString().split('T')[0],
+      logged_date: date || pkToday(),
       created_by:  req.user.id
     });
 
@@ -496,73 +513,75 @@ const extractInvoiceItems = async (req, res) => {
   } catch (err) { return error(res, err.message, 502); }
 };
 
-// GET /api/v1/production/materials/stock-report — in/out/closing balance
-// per raw material. raw_material_stock_logs already carries every
-// movement (positive = added via addStock above, negative = consumed by
-// a production run — see runProduction in production.controller.js), so
-// unlike products (which have no equivalent log table) this is a
-// straight sum from real history rather than derived from other tables.
-// "Closing balance" is the material's current stock, the same live
-// running total those log rows already feed into.
+// GET /api/v1/production/materials/stock-report — from the stock history
+// (raw_material_stock_logs): Opening (before `from`) + In − Out = Closing.
+// In  = purchases (supplier), stock added / opening / edits, returns.
+// Out = used in production, removals.
+const rawLogKind = (l) => {
+  const q = Number(l.quantity); const n = String(l.note || '');
+  if (q < 0) return /Used in production|production order|correction/i.test(n) ? 'out_production' : 'out_other';
+  if (l.supplier_name || /^Purchased/i.test(n)) return 'in_purchase';
+  if (/^Returned/i.test(n) || /Reverted production/i.test(n)) return 'in_returned';
+  return 'in_added';
+};
+async function fetchRawLogs(filter) {
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = await pgrestGet('raw_material_stock_logs', { select: 'id,material_id,quantity,note,supplier_name,price_per_unit,logged_date,created_at', ...filter, order: 'logged_date.asc,created_at.asc', limit: '1000', offset: String(offset) });
+    rows.push(...(page || []));
+    if (!page || page.length < 1000) break;
+  }
+  return rows;
+}
+
 const getStockReport = async (req, res) => {
   try {
     const { from, to } = req.query;
     const companyId = resolveCompanyId(req);
     if (!companyId) return error(res, 'company_id is required', 400);
-
-    const { data: materials, error: mErr } = await supabaseAdmin
-      .from('raw_materials')
-      .select('id, name, category, unit, stock, min_level')
-      .eq('company_id', companyId)
-      .order('name');
-    if (mErr) throw new Error(mErr.message);
-
-    let logsQuery = supabaseAdmin
-      .from('raw_material_stock_logs')
-      .select('material_id, quantity, logged_date')
-      .eq('company_id', companyId);
-    if (from) logsQuery = logsQuery.gte('logged_date', from);
-    if (to)   logsQuery = logsQuery.lte('logged_date', to);
-    const { data: logs, error: lErr } = await logsQuery;
-    if (lErr) throw new Error(lErr.message);
-
-    const inByMaterial = {};
-    const outByMaterial = {};
-    (logs || []).forEach((l) => {
-      const qty = Number(l.quantity);
-      if (qty >= 0) inByMaterial[l.material_id] = (inByMaterial[l.material_id] || 0) + qty;
-      else outByMaterial[l.material_id] = (outByMaterial[l.material_id] || 0) + Math.abs(qty);
-    });
-
-    // "Closing balance" must reflect stock as of the end of `to`, not the
-    // live current stock — otherwise picking "Yesterday" still shows
-    // today's stock. Roll the live stock back by movements logged AFTER
-    // `to` (if any) to get the as-of balance.
-    const netAfterByMaterial = {};
-    if (to) {
-      const { data: laterLogs, error: laterErr } = await supabaseAdmin
-        .from('raw_material_stock_logs')
-        .select('material_id, quantity')
-        .eq('company_id', companyId)
-        .gt('logged_date', to);
-      if (laterErr) throw new Error(laterErr.message);
-      (laterLogs || []).forEach((l) => {
-        netAfterByMaterial[l.material_id] = (netAfterByMaterial[l.material_id] || 0) + Number(l.quantity);
-      });
+    const [materials, logs] = await Promise.all([
+      pgrestGet('raw_materials', { select: 'id,name,category,unit,stock,min_level,is_active', company_id: `eq.${companyId}`, order: 'name.asc' }),
+      fetchRawLogs({ company_id: `eq.${companyId}`, ...(to ? { logged_date: `lte.${to}` } : {}) }),
+    ]);
+    const by = {};
+    for (const l of logs) {
+      const r = (by[l.material_id] = by[l.material_id] || { opening: 0, in_purchase: 0, in_added: 0, in_returned: 0, out_production: 0, out_other: 0 });
+      const q = Number(l.quantity);
+      if (from && l.logged_date < from) { r.opening += q; continue; }
+      const k = rawLogKind(l);
+      r[k] += k.startsWith('out') ? -q : q;
     }
-
-    const data = materials.map((m) => ({
-      id: m.id,
-      name: m.name,
-      category: m.category,
-      unit: m.unit,
-      minLevel: Number(m.min_level) || 0,
-      stockIn: inByMaterial[m.id] || 0,
-      stockOut: outByMaterial[m.id] || 0,
-      closingBalance: Number(m.stock) - (netAfterByMaterial[m.id] || 0)
-    }));
+    const r3 = (n) => Math.round(n * 1000) / 1000;
+    const data = (materials || []).filter((m) => m.is_active !== false || by[m.id]).map((m) => {
+      const r = by[m.id] || { opening: 0, in_purchase: 0, in_added: 0, in_returned: 0, out_production: 0, out_other: 0 };
+      const stockIn = r.in_purchase + r.in_added + r.in_returned;
+      const stockOut = r.out_production + r.out_other;
+      return {
+        id: m.id, name: m.name, category: m.category, unit: m.unit, minLevel: Number(m.min_level) || 0,
+        opening: r3(r.opening), stockIn: r3(stockIn), stockOut: r3(stockOut),
+        in_purchase: r3(r.in_purchase), in_added: r3(r.in_added), in_returned: r3(r.in_returned),
+        out_production: r3(r.out_production), out_other: r3(r.out_other),
+        closingBalance: r3(r.opening + stockIn - stockOut), current_stock: Number(m.stock) || 0,
+      };
+    });
     return success(res, data);
   } catch (err) { return error(res, err.message); }
 };
 
-module.exports = { getMaterials, getDeletedMaterials, createMaterial, updateMaterial, deleteMaterial, addStock, purchaseMaterials, extractInvoiceItems, getStockReport };
+// GET /api/v1/production/materials/:id/stock-history?from=&to= — every movement with a running balance.
+const getStockHistory = async (req, res) => {
+  try {
+    const { from, to } = req.query;
+    const logs = await fetchRawLogs({ material_id: `eq.${req.params.id}`, ...(to ? { logged_date: `lte.${to}` } : {}) });
+    let bal = 0; let opening = 0; const rows = [];
+    for (const l of logs) {
+      const q = Number(l.quantity); bal = Math.round((bal + q) * 1000) / 1000;
+      if (from && l.logged_date < from) { opening = bal; continue; }
+      const k = rawLogKind(l);
+      rows.push({ id: l.id, date: l.logged_date, type: k, note: l.note, in: q > 0 ? q : 0, out: q < 0 ? -q : 0, balance: bal });
+    }
+    return success(res, { opening, rows, closing: bal });
+  } catch (err) { return error(res, err.message); }
+};
+
+module.exports = { getMaterials, getDeletedMaterials, createMaterial, updateMaterial, deleteMaterial, addStock, purchaseMaterials, extractInvoiceItems, getStockReport, getStockHistory };

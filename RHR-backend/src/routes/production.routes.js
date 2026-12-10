@@ -26,6 +26,7 @@ router.patch('/orders/:id/qty',    authenticate, isAdmin, production.updateProdu
 router.get('/materials',           authenticate, isAdmin, materials.getMaterials);
 router.get('/materials/deleted',   authenticate, isAdmin, materials.getDeletedMaterials);
 router.get('/materials/stock-report', authenticate, isAdmin, materials.getStockReport);
+router.get('/materials/:id/stock-history', authenticate, isAdmin, materials.getStockHistory);
 router.post('/materials',          authenticate, isAdmin, materials.createMaterial);
 router.post('/materials/purchase', authenticate, isAdmin, materials.purchaseMaterials);
 router.post('/materials/ocr-extract', authenticate, isAdmin, materials.extractInvoiceItems);
