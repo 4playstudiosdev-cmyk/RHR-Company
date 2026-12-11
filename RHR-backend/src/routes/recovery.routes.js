@@ -738,21 +738,40 @@ router.get('/cash-summary', authenticate, isAdmin, async (req, res) => {
     const companyId = resolveCompanyId(req);
     const cfObj = companyId ? { company_id: `eq.${companyId}` } : {};
 
-    const [salesmen, recoveries, closings] = await Promise.all([
-      pgrestGet('salesmen', { select: 'id,full_name', ...cfObj, is_active: 'eq.true', order: 'full_name.asc' }),
-      pgrestGet('salesman_recoveries', {
-        select: 'salesman_id,amount,payment_type,status,recovery_date',
+    // PostgREST returns at most 1000 rows per request — page through so totals never get cut.
+    const getAll = async (table, params) => {
+      const out = [];
+      for (let offset = 0; ; offset += 1000) {
+        const page = await pgrestGet(table, { ...params, limit: '1000', offset: String(offset) });
+        out.push(...(page || []));
+        if (!page || page.length < 1000) return out;
+      }
+    };
+    // Every salesman AND driver who handles cash — including deactivated ones, so cash
+    // someone still holds never drops off the page when their account is switched off.
+    const [salesmenRows, driverRows, recoveries, closings] = await Promise.all([
+      pgrestGet('salesmen', { select: 'id,full_name,is_active', ...cfObj, order: 'full_name.asc' }),
+      pgrestGet('drivers', { select: 'id,full_name,is_active', ...cfObj, order: 'full_name.asc' }).catch(() => []),
+      getAll('salesman_recoveries', {
+        select: 'salesman_id,driver_id,amount,payment_type,status,recovery_date',
         payment_type: 'eq.cash',
         status: 'eq.approved',
         or: '(payment_method.is.null,payment_method.neq.cash_order)',
         ...cfObj,
+        order: 'id.asc',
       }),
-      pgrestGet('salesman_cash_closings', {
-        select: 'id,salesman_id,amount,status,deposit_to,bank_account,notes,closing_date,created_at',
+      getAll('salesman_cash_closings', {
+        select: 'id,salesman_id,driver_id,amount,status,deposit_to,bank_account,notes,closing_date,created_at',
         ...cfObj,
         order: 'created_at.desc',
       }),
     ]);
+    const inactive = (p) => (p.is_active === false ? ' (inactive)' : '');
+    const salesmen = [
+      ...(salesmenRows || []).map((p) => ({ id: p.id, key: 'salesman_id', full_name: `${p.full_name}${inactive(p)}` })),
+      ...(driverRows || []).map((p) => ({ id: p.id, key: 'driver_id', full_name: `${p.full_name} (driver)${inactive(p)}` })),
+    ];
+    const ownerOf = (r) => r.salesman_id || r.driver_id;
 
     // Optional date range (?from=&to=, YYYY-MM-DD). Collected / deposited /
     // pending and the history cover only that range; cash in hand is the
@@ -765,8 +784,8 @@ router.get('/cash-summary', authenticate, isAdmin, async (req, res) => {
     const closingDay = (c) => c.closing_date || c.created_at;
 
     const perSalesman = (salesmen || []).map(s => {
-      const sRec = (recoveries || []).filter(r => r.salesman_id === s.id);
-      const sClo = (closings || []).filter(c => c.salesman_id === s.id);
+      const sRec = (recoveries || []).filter(r => ownerOf(r) === s.id);
+      const sClo = (closings || []).filter(c => ownerOf(c) === s.id);
       const sum = (rows) => rows.reduce((t, r) => t + Number(r.amount || 0), 0);
       const totalCollected = sum(sRec.filter(r => inRange(r.recovery_date)));
       const totalClosed = sum(sClo.filter(c => c.status === 'approved' && inRange(closingDay(c))));
@@ -787,7 +806,7 @@ router.get('/cash-summary', authenticate, isAdmin, async (req, res) => {
     const closingsInRange = (from || to) ? (closings || []).filter(c => inRange(closingDay(c))) : (closings || []).slice(0, 100);
     const recentClosings = closingsInRange.map(c => ({
       ...c,
-      salesman_name: salesmanMap[c.salesman_id] || 'Unknown',
+      salesman_name: salesmanMap[ownerOf(c)] || 'Unknown',
     }));
 
     const totals = {
