@@ -464,6 +464,11 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
   if (priority != null)      patchBody.priority = priority === 'urgent' ? 'urgent' : 'normal';
   if (amountCollected != null) patchBody.amount_collected = Number(amountCollected);
   if (status === 'cancelled' && cancellationReason) patchBody.cancellation_reason = cancellationReason;
+  // One order = one date, and that date is the DELIVERY day (owner's rule, 11 Dec):
+  // on delivery the order date becomes today, so the Orders panel, Sales / Daily
+  // Report, customer ledger, cash receipt and stock history all show the same day.
+  // An admin can still change it afterwards from the Orders panel (moves everything).
+  if (status === 'delivered' && existingRows[0].status !== 'delivered') patchBody.order_date = pkDayNow();
 
   let updated;
   try {
@@ -555,8 +560,8 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
           reference_type: 'order',
           reference_id: updated.id,
           created_by: null,
-          // One order = one date: the ledger line carries the ORDER date (what the
-          // Orders panel, Sales Report and Daily Report show), not the delivery moment.
+          // One order = one date: the ledger line carries the order date (= the
+          // delivery day, set just above), same as Orders panel / Sales / Daily Report.
           created_at: `${updated.order_date || pkDayNow()}T00:00:00.000Z`,
         });
         await recalcCustomerLedger(updated.customer_id);

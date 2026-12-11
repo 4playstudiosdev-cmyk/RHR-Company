@@ -991,6 +991,9 @@ router.patch('/cheques/:id/clear', authenticate, isAdmin, async (req, res) => {
       status: 'approved', approved_by: req.user.id, approved_at: new Date().toISOString(),
       cheque_status: 'cleared', cleared_at: new Date().toISOString(),
       cleared_to: clearedTo, cleared_bank_account_id: bank_account_id,
+      // One entry = one date: a cheque counts on the day it clears (owner's rule, 11 Dec) —
+      // Salesman Recovery, customer ledger and bank all show the clearing day.
+      ...(alreadyCredited ? {} : { recovery_date: new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10) }),
     });
     if (!updated?.[0]) return error(res, 'This cheque was just updated by someone else — refresh the list.', 409);
 
