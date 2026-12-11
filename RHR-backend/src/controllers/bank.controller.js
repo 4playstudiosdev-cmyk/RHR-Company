@@ -273,298 +273,53 @@ const createBankAccount = async (req, res) => {
   } catch (err) { return error(res, err.message); }
 };
 
-// GET /api/v1/bank/transactions?from=&to=&company_id= — every bank-method
-// movement on a bank account, both directions: money IN (approved
-// customer payments / salesman recoveries collected via bank transfer —
-// Feature 7's Recovery form, written through /payments) and money OUT
-// (expenses paid from a bank account, written through /expenses). Each
-// row carries a `type` of 'payment' or 'expense' so the UI can tell them
-// apart — this is a read-only view over those two tables, not a
-// separate ledger.
-// Cash payments (method='cash') are included and tagged under the
-// "Cash in Hand" virtual account so the Bank page can show a cash total.
+// GET /api/v1/bank/transactions?from=&to=&company_id= — every movement of every
+// active account (in = payment, out = expense), straight from the account ledgers.
 const getBankTransactions = async (req, res) => {
   try {
+    // Every money movement of every account, taken from the SAME ledgers the
+    // account cards and ledger views use — so this list always agrees with them.
+    // Salesman field cash is not here: it is in no account until deposited
+    // (see Cash Closing / Cash Ledger).
     const companyId = resolveCompanyId(req);
     const { from, to } = req.query;
-
-    // ── Bank-transfer payments (bank_account_id set) ──
-    const paymentParts = [
-      'select=id,amount,method,created_at,customer:users!customer_id(full_name),salesman:salesmen!salesman_id(full_name),bank_accounts(account_name,bank_name,account_number)',
-      'bank_account_id=not.is.null',
-      'status=eq.approved',
-      'order=created_at.desc',
-    ];
-    if (companyId) paymentParts.push(`company_id=eq.${companyId}`);
-    if (from) paymentParts.push(`created_at=gte.${from}T00:00:00`);
-    if (to)   paymentParts.push(`created_at=lte.${to}T23:59:59`);
-
-    let payments = [];
-    try {
-      payments = await pgrestGetRaw(`payments?${paymentParts.join('&')}`);
-    } catch (e) { /* bank_account_id is a phase18 addition */ }
-
-    // ── Cash payments (no bank_account_id) — tagged as "Cash in Hand" ──
-    // (old-style `payments` table entries — most cash now goes through salesman_recoveries)
-    const cashParts = [
-      'select=id,amount,method,created_at,customer:users!customer_id(full_name),salesman:salesmen!salesman_id(full_name)',
-      'bank_account_id=is.null',
-      'method=eq.cash',
-      'status=eq.approved',
-      'order=created_at.desc',
-    ];
-    if (companyId) cashParts.push(`company_id=eq.${companyId}`);
-    if (from) cashParts.push(`created_at=gte.${from}T00:00:00`);
-    if (to)   cashParts.push(`created_at=lte.${to}T23:59:59`);
-
-    let cashPayments = [];
-    try {
-      const raw = await pgrestGetRaw(`payments?${cashParts.join('&')}`);
-      cashPayments = (raw || []).map((p) => ({
-        ...p,
-        bank_accounts: { account_name: 'Cash in Hand', bank_name: 'Cash', account_number: '' },
-      }));
-    } catch (e) { /* ignore */ }
-
-    // ── Cash recoveries by salesmen — shown in transactions but NOT tagged as Cash in Hand ──
-    // This cash is still with the salesman (not in the office). It enters Cash in Hand only
-    // after a cash closing with deposit_to='petty_cash' is approved.
-    // We still include them so they appear in the transactions list (useful reference),
-    // but tagged with account_name='In Transit' so they don't inflate Cash in Hand balance.
-    const recoveryParts = [
-      'select=id,amount,recovery_date,created_at,customer:users!customer_id(full_name),salesman:salesmen!salesman_id(full_name)',
-      'payment_type=eq.cash',
-      'status=eq.approved',
-      'order=recovery_date.desc',
-    ];
-    if (companyId) recoveryParts.push(`company_id=eq.${companyId}`);
-    if (from) recoveryParts.push(`recovery_date=gte.${from}`);
-    if (to)   recoveryParts.push(`recovery_date=lte.${to}`);
-
-    let cashRecoveries = [];
-    try {
-      const raw = await pgrestGetRaw(`salesman_recoveries?${recoveryParts.join('&')}`);
-      cashRecoveries = (raw || []).map((r) => ({
-        ...r,
-        method: 'cash',
-        created_at: r.recovery_date || r.created_at,
-        bank_accounts: { account_name: 'In Transit', bank_name: 'Cash Recovery', account_number: '' },
-      }));
-    } catch (e) { /* ignore */ }
-
-    // ── Cash closings (approved petty cash deposits) — Cash in Hand IN ──
-    // When a salesman comes to the office and deposits cash to the petty cash counter,
-    // that is when it physically enters Cash in Hand. deposit_to='bank' goes directly
-    // to the specific bank and is NOT tagged as Cash in Hand.
-    const closingParts = [
-      'select=id,amount,deposit_to,bank_account,closing_date,created_at,salesmen(full_name)',
-      'status=eq.approved',
-      'order=closing_date.desc',
-    ];
-    if (companyId) closingParts.push(`company_id=eq.${companyId}`);
-    if (from) closingParts.push(`closing_date=gte.${from}`);
-    if (to)   closingParts.push(`closing_date=lte.${to}`);
-
-    let cashClosings = [];
-    try {
-      const raw = await pgrestGetRaw(`salesman_cash_closings?${closingParts.join('&')}`);
-      cashClosings = (raw || []).map((c) => ({
-        ...c,
-        // petty_cash closings come INTO Cash in Hand (payment/IN)
-        // bank closings go into the bank directly — also shown here as reference
-        type: c.deposit_to === 'petty_cash' ? 'payment' : 'cash_deposit',
-        method: 'cash',
-        created_at: c.closing_date || c.created_at,
-        category: 'Cash Deposit',
-        description: `${c.salesmen?.full_name || 'Salesman'} deposited to ${c.deposit_to === 'bank' ? `bank${c.bank_account ? ` (${c.bank_account})` : ''}` : 'petty cash (office)'}`,
-        bank_accounts: { account_name: 'Cash in Hand', bank_name: 'Cash', account_number: '' },
-      }));
-    } catch (e) { /* ignore */ }
-
-    // ── Cash expenses (method=cash, no bank_account) — Cash in Hand OUT ──
-    const cashExpParts = [
-      'select=id,amount,category,description,expense_date,supplier_id',
-      'method=eq.cash',
-      'bank_account_id=is.null',
-      'order=expense_date.desc',
-    ];
-    if (companyId) cashExpParts.push(`company_id=eq.${companyId}`);
-    if (from) cashExpParts.push(`expense_date=gte.${from}`);
-    if (to)   cashExpParts.push(`expense_date=lte.${to}`);
-
-    let cashExpenses = [];
-    try {
-      const raw = await pgrestGetRaw(`expenses?${cashExpParts.join('&')}`);
-      cashExpenses = (raw || []).map((e) => ({
-        ...e,
-        type: 'expense',
-        method: 'cash',
-        created_at: e.expense_date,
-        bank_accounts: { account_name: 'Cash in Hand', bank_name: 'Cash', account_number: '' },
-      }));
-    } catch (e) { /* ignore */ }
-
-    // ── Cheques cleared into a bank account (salesman_recoveries, phase72) ──
-    let chequeIn = [];
-    try {
-      const chequeParts = [
-        'select=id,amount,cleared_at,cheque_number,cheque_bank,cleared_bank_account_id,customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name),bank_accounts:bank_accounts!cleared_bank_account_id(account_name,bank_name,account_number)',
-        'cleared_bank_account_id=not.is.null',
-        'status=eq.approved',
-      ];
-      if (companyId) chequeParts.push(`company_id=eq.${companyId}`);
-      if (from) chequeParts.push(`cleared_at=gte.${from}T00:00:00`);
-      if (to)   chequeParts.push(`cleared_at=lte.${to}T23:59:59`);
-      chequeIn = await pgrestGetRaw(`salesman_recoveries?${chequeParts.join('&')}`);
-    } catch (e) { /* phase72 not run yet */ }
-
-    // ── Expenses paid from a bank account (debit) ──
-    const expenseParts = [
-      'select=id,amount,method,category,description,supplier_id,expense_date,bank_account_id,bank_accounts!expenses_bank_account_id_fkey(account_name,bank_name,account_number),cash_amount,bank_amount',
-      'bank_account_id=not.is.null',
-      'order=expense_date.desc',
-    ];
-    if (companyId) expenseParts.push(`company_id=eq.${companyId}`);
-    if (from) expenseParts.push(`expense_date=gte.${from}`);
-    if (to)   expenseParts.push(`expense_date=lte.${to}`);
-
-    let expenses = [];
-    try {
-      expenses = await pgrestGetRaw(`expenses?${expenseParts.join('&')}`);
-    } catch (e) {
-      try {
-        expenses = await pgrestGetRaw(`expenses?${expenseParts.join('&').replace(',cash_amount,bank_amount', '')}`);
-      } catch (e2) { /* bank_account_id is a phase24 addition */ }
-    }
-
-    // ── Bank-account ID→info map (for bank transfers below) ──
-    let accountMap = {};
-    try {
-      const accts = await pgrestGetRaw(
-        `bank_accounts?select=id,account_name,bank_name,account_number${companyId ? `&company_id=eq.${companyId}` : ''}`
-      );
-      (accts || []).forEach(a => {
-        accountMap[a.id] = { account_name: a.account_name, bank_name: a.bank_name, account_number: a.account_number };
-      });
-    } catch (e) { /* ignore */ }
-
-    // ── Bank-transfer recoveries routed to a specific account (reference_number = account UUID) ──
-    // These are the primary way salesmen record payments received via bank transfer.
-    // They were missing from the transactions list, causing wrong balances in the accounts table.
-    const btParts = [
-      'select=id,amount,recovery_date,created_at,notes,reference_number,payment_type,customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name)',
-      'payment_method=eq.bank_transfer',
-      'status=eq.approved',
-      'reference_number=not.is.null',
-      'order=recovery_date.desc',
-    ];
-    if (companyId) btParts.push(`company_id=eq.${companyId}`);
-    if (from) btParts.push(`recovery_date=gte.${from}`);
-    if (to)   btParts.push(`recovery_date=lte.${to}`);
-
-    let bankTransferRecoveries = [];
-    try {
-      const raw = await pgrestGetRaw(`salesman_recoveries?${btParts.join('&')}`);
-      bankTransferRecoveries = (raw || [])
-        .filter(r => accountMap[r.reference_number])
-        .map(r => ({
-          ...r,
-          type: 'payment',
-          method: 'bank_transfer',
-          created_at: r.recovery_date || r.created_at,
-          bank_accounts: accountMap[r.reference_number],
-        }));
-    } catch (e) { /* ignore */ }
-
-    // Direct Transfer accounts: add the missing side of every movement (see top
-    // of file). Pairing is worked out on the account's full history, then the
-    // added lines are kept only if they fall inside the requested date range.
-    const directLines = [];
-    const allVendorTransfers = await loadVendorTransfers(companyId);
-    const inRange = (d) => {
-      const day = String(d || '').slice(0, 10);
-      return (!from || day >= from) && (!to || day <= to);
+    const accounts = await pgrestGet('bank_accounts', {
+      select: 'id,account_name,bank_name,account_number,opening_balance,opening_balance_date,company_id,created_at',
+      is_active: 'eq.true',
+      ...(companyId ? { company_id: `eq.${companyId}` } : {}),
+    });
+    const LABEL = {
+      transfer_in: 'Bank transfer in', cheque_in: 'Cheque cleared', direct_in: 'Direct Transfer in',
+      direct_out: 'Direct Transfer Out', expense: 'Expense', petty_cash_in: 'Cash Deposit (office)',
+      cash_deposit_in: 'Cash Deposit', cash_order_in: 'Cash with order', cash_vt_in: 'Vendor transfer (cash) in',
     };
-    for (const id of Object.keys(accountMap).filter(aid => isDirectTransferAccount(accountMap[aid]))) {
-      const acct = accountMap[id];
-      const [dTransfers, dCheques, dExpenses] = await Promise.all([
-        pgrestGetRaw(`salesman_recoveries?select=id,amount,recovery_date,created_at,payment_type,customer:users!customer_id(full_name,shop_name)&payment_method=eq.bank_transfer&status=eq.approved&reference_number=eq.${id}`).catch(() => []),
-        pgrestGetRaw(`salesman_recoveries?select=id,amount,cleared_at,cheque_number,customer:users!customer_id(full_name,shop_name)&cleared_bank_account_id=eq.${id}&status=eq.approved`).catch(() => []),
-        pgrestGetRaw(`expenses?select=id,amount,expense_date,category,description,supplier_id,method,bank_amount&bank_account_id=eq.${id}`).catch(() => []),
-      ]);
-      const m = directTransferMirrors({ transfers: dTransfers, cheques: dCheques, expenses: dExpenses });
-      const payers = payerPairs(dTransfers, allVendorTransfers, dExpenses, dCheques);
-      for (const e of (dExpenses || [])) {
-        if (!m.inForExpense.has(e.id) || !inRange(e.expense_date)) continue;
-        directLines.push({ id: `din-${e.id}`, type: 'payment', method: 'direct_transfer', amount: expenseBankAmount(e),
-          created_at: e.expense_date, customer: { full_name: directInDescription(e, payers.get(e.id)) }, bank_accounts: acct });
-      }
-      for (const t of (dTransfers || [])) {
-        const date = t.recovery_date || t.created_at;
-        if (!m.outForTransfer.has(t.id) || !inRange(date)) continue;
-        directLines.push({ id: `dout-${t.id}`, type: 'expense', category: 'Direct Transfer Out', amount: Number(t.amount || 0),
-          description: directOutDescription(`bank transfer from ${t.customer?.shop_name || t.customer?.full_name || 'customer'}`),
-          created_at: date, bank_accounts: acct });
-      }
-      for (const c of (dCheques || [])) {
-        if (!m.outForCheque.has(c.id) || !inRange(c.cleared_at)) continue;
-        directLines.push({ id: `dout-${c.id}`, type: 'expense', category: 'Direct Transfer Out', amount: Number(c.amount || 0),
-          description: directOutDescription(`cheque${c.cheque_number ? ` #${c.cheque_number}` : ''} from ${c.customer?.shop_name || c.customer?.full_name || 'customer'}`),
-          created_at: c.cleared_at, bank_accounts: acct });
+    const ledgers = await Promise.all((accounts || []).map((a) => buildAccountLedger(a).then((en) => [a, en])));
+    const rows = [];
+    for (const [a, entries] of ledgers) {
+      const acct = { account_name: a.account_name, bank_name: a.bank_name, account_number: a.account_number };
+      for (const e of entries) {
+        if (e.type === 'opening') continue;
+        const day = entryDay(e.date);
+        if ((from && day < from) || (to && day > to)) continue;
+        const isIn = Number(e.debit || 0) > 0;
+        rows.push({
+          id: `${a.id}-${e.id}`,
+          type: isIn ? 'payment' : 'expense',
+          entry_type: e.type,
+          amount: isIn ? Number(e.debit) : Number(e.credit || 0),
+          created_at: day,
+          category: LABEL[e.type] || e.type,
+          description: e.description || '',
+          customer: { full_name: e.description || LABEL[e.type] || '' },
+          bank_accounts: acct,
+          account_id: a.id,
+        });
       }
     }
-
-    // Vendor transfers: name the paying customer on the matching vendor payment
-    const txPairs = new Map();
-    for (const acctId of new Set((expenses || []).map(e => e.bank_account_id).filter(Boolean))) {
-      payerPairs(
-        bankTransferRecoveries.filter(r => r.reference_number === acctId),
-        allVendorTransfers,
-        (expenses || []).filter(e => e.bank_account_id === acctId),
-        (chequeIn || []).filter(c => c.cleared_bank_account_id === acctId)
-      ).forEach((t, expenseId) => txPairs.set(expenseId, t));
-    }
-    const withPayer = (e) => {
-      const who = customerName(txPairs.get(e.id));
-      return who && !(e.description || '').includes(`from ${who}`) ? `${e.description || ''} — from ${who}` : e.description;
-    };
-
-    // Cash vendor transfers: the customer's cash also came IN to Cash in Hand
-    const cashVtPayers = (cashExpenses || []).length ? payerPairs([], allVendorTransfers, cashExpenses) : new Map();
-    const cashVtLines = (cashExpenses || [])
-      .filter(e => isCashVendorTransfer(cashVtPayers.get(e.id)))
-      .map(e => ({
-        id: `cin-${e.id}`,
-        type: 'payment',
-        method: 'cash',
-        amount: Number(e.amount || 0),
-        created_at: e.expense_date,
-        customer: { full_name: cashVendorTransferInText(e, cashVtPayers.get(e.id)) },
-        bank_accounts: { account_name: 'Cash in Hand', bank_name: 'Cash', account_number: '' },
-      }));
-
-    const merged = [
-      ...directLines,
-      ...cashVtLines,
-      ...(payments    || []).map((p) => ({ ...p, type: 'payment' })),
-      ...(cashPayments || []).map((p) => ({ ...p, type: 'payment' })),
-      ...(cashRecoveries || []).map((r) => ({ ...r, type: 'payment' })),
-      ...(chequeIn   || []).map((c) => ({ ...c, type: 'payment', method: 'cheque', created_at: c.cleared_at })),
-      ...bankTransferRecoveries,
-      ...(expenses   || []).map((e) => ({
-        ...e,
-        description: withPayer(e),
-        type: 'expense',
-        amount: e.method === 'split' ? Number(e.bank_amount || 0) : e.amount,
-        created_at: e.expense_date,
-      })),
-      ...(cashClosings || []),
-      ...(cashExpenses || []),
-    ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-
-    return success(res, merged);
+    rows.sort((x, y) => (x.created_at < y.created_at ? 1 : x.created_at > y.created_at ? -1 : 0));
+    return success(res, rows);
   } catch (err) {
-    return success(res, []);
+    return error(res, err.message);
   }
 };
 
@@ -1056,109 +811,20 @@ const getMergedBankLedger = async (req, res) => {
 
     const allEntries = [];
 
+    // Each account's entries come from buildAccountLedger — the same ledger the
+    // single-account view, account cards and Transactions tab use.
     for (const account of accounts) {
       const branch = CITY_NAMES[account.company_id] || 'Unknown';
-      const isCashInHand = account.bank_name === 'Cash' || account.account_name?.toLowerCase().includes('cash in hand');
-      const cid = account.company_id;
-
-      const [transfers, cheques, expenses] = await Promise.all([
-        pgrestGetRaw(
-          `salesman_recoveries?select=id,amount,recovery_date,created_at,notes,payment_type,customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name)&payment_method=eq.bank_transfer&status=eq.approved&reference_number=eq.${account.id}`
-        ).catch(() => []),
-        pgrestGetRaw(
-          `salesman_recoveries?select=id,amount,cleared_at,cheque_number,cheque_bank,customer:users!customer_id(full_name,shop_name),salesman:salesmen!salesman_id(full_name)&cleared_bank_account_id=eq.${account.id}&status=eq.approved`
-        ).catch(() => []),
-        pgrestGetRaw(
-          `expenses?select=id,amount,expense_date,category,description,supplier_id,method,bank_amount&bank_account_id=eq.${account.id}`
-        ).catch(() => []),
-      ]);
-
-      let pettyCashClosings = [], cashExpenses = [];
-      if (isCashInHand) {
-        [pettyCashClosings, cashExpenses] = await Promise.all([
-          pgrestGetRaw(`salesman_cash_closings?select=id,amount,closing_date,notes,salesmen(full_name)&deposit_to=eq.petty_cash&status=eq.approved&company_id=eq.${cid}&order=closing_date.asc`).catch(() => []),
-          pgrestGetRaw(`expenses?select=id,amount,expense_date,category,description,supplier_id&method=eq.cash&bank_account_id=is.null&company_id=eq.${cid}&order=expense_date.asc`).catch(() => []),
-        ]);
+      for (const e of await buildAccountLedger(account)) {
+        const { balance, ...rest } = e; // eslint-disable-line no-unused-vars
+        allEntries.push({
+          ...rest,
+          id: `${account.id}-${e.id}`,
+          branch,
+          account_name: account.account_name,
+          ...(e.type === 'opening' ? { description: `Opening Balance — ${account.account_name}` } : {}),
+        });
       }
-
-      // Opening balance row
-      const openingBal = Number(account.opening_balance || 0);
-      allEntries.push({
-        id: `opening-${account.id}`,
-        date: account.opening_balance_date || account.created_at,
-        type: 'opening',
-        description: `Opening Balance — ${account.account_name}`,
-        debit: openingBal > 0 ? openingBal : 0,
-        credit: openingBal < 0 ? Math.abs(openingBal) : 0,
-        branch,
-        account_name: account.account_name,
-      });
-
-      // Cash in Hand: money received with CASH orders
-      if (isCashInHand) {
-        for (const c of await cashOrderReceipts(cid)) {
-          allEntries.push({ id: `corder-${c.id}`, date: c.created_at, type: 'cash_order_in', description: c.description, debit: Number(c.amount || 0), credit: 0, branch, account_name: account.account_name });
-        }
-      }
-
-      const vtPairs = payerPairs(transfers, await loadVendorTransfers(cid), expenses, cheques);
-      const mirrors = isDirectTransferAccount(account)
-        ? directTransferMirrors({ transfers, cheques, expenses })
-        : NO_MIRRORS;
-      for (const r of (transfers || [])) {
-        const name = r.customer?.shop_name || r.customer?.full_name || '—';
-        const note = r.notes ? r.notes.replace(/Bank:\s*[^·]+·?\s*/i, '').trim() : '';
-        const date = r.recovery_date || r.created_at;
-        allEntries.push({ id: r.id, date, type: 'transfer_in',
-          description: `Bank Transfer — ${name}${note ? ` (${note})` : ''}${r.salesman?.full_name ? ` via ${r.salesman.full_name}` : ''}`,
-          debit: Number(r.amount || 0), credit: 0, branch, account_name: account.account_name });
-        if (mirrors.outForTransfer.has(r.id)) {
-          allEntries.push({ id: `dout-${r.id}`, date, type: 'direct_out',
-            description: directOutDescription(`bank transfer from ${name}`),
-            debit: 0, credit: Number(r.amount || 0), branch, account_name: account.account_name });
-        }
-      }
-      for (const c of (cheques || [])) {
-        const name = c.customer?.shop_name || c.customer?.full_name || '—';
-        allEntries.push({ id: c.id, date: c.cleared_at, type: 'cheque_in',
-          description: `Cheque Cleared — ${name}${c.cheque_number ? ` #${c.cheque_number}` : ''}`,
-          debit: Number(c.amount || 0), credit: 0, branch, account_name: account.account_name });
-        if (mirrors.outForCheque.has(c.id)) {
-          allEntries.push({ id: `dout-${c.id}`, date: c.cleared_at, type: 'direct_out',
-            description: directOutDescription(`cheque${c.cheque_number ? ` #${c.cheque_number}` : ''} from ${name}`),
-            debit: 0, credit: Number(c.amount || 0), branch, account_name: account.account_name });
-        }
-      }
-      for (const e of (expenses || [])) {
-        const amt = expenseBankAmount(e);
-        if (mirrors.inForExpense.has(e.id)) {
-          allEntries.push({ id: `din-${e.id}`, date: e.expense_date, type: 'direct_in',
-            description: directInDescription(e, vtPairs.get(e.id)),
-            debit: amt, credit: 0, branch, account_name: account.account_name });
-        }
-        allEntries.push({ id: e.id, date: e.expense_date, type: 'expense',
-          description: expenseDescription(e, vtPairs),
-          debit: 0, credit: amt, branch, account_name: account.account_name,
-          payerId: vtPairs.get(e.id)?.id || null });
-      }
-      for (const c of (pettyCashClosings || [])) {
-        allEntries.push({ id: c.id, date: c.closing_date, type: 'petty_cash_in',
-          description: `Petty Cash — ${c.salesmen?.full_name || 'Salesman'} deposited${c.notes ? ` · ${c.notes}` : ''}`,
-          debit: Number(c.amount || 0), credit: 0, branch, account_name: account.account_name });
-      }
-      const cashPayers = cashExpenses?.length ? payerPairs([], await loadVendorTransfers(cid), cashExpenses) : new Map();
-      for (const e of (cashExpenses || [])) {
-        const payer = cashPayers.get(e.id);
-        if (isCashVendorTransfer(payer)) {
-          allEntries.push({ id: `cin-${e.id}`, date: e.expense_date, type: 'cash_vt_in',
-            description: cashVendorTransferInText(e, payer),
-            debit: Number(e.amount || 0), credit: 0, branch, account_name: account.account_name });
-        }
-        allEntries.push({ id: `cexp-${e.id}`, date: e.expense_date, type: 'expense',
-          description: expenseDescription(e, cashPayers, { cash: true }),
-          debit: 0, credit: Number(e.amount || 0), branch, account_name: account.account_name });
-      }
-      attachEntryDetails(allEntries, { transfers, cheques, expenses, closings: pettyCashClosings, cashExpenses, payers: vtPairs, cashPayers, direct: isDirectTransferAccount(account) });
     }
 
     keepPairsTogether(allEntries);

@@ -336,7 +336,7 @@ export default function Bank({ initialTab, initialTabToken }) {
       <div className="flex justify-between items-start flex-wrap gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-navy">Bank</h1>
-          <p className="text-sm text-gray-500 mt-1">Bank accounts and recorded bank-transfer collections.</p>
+          <p className="text-sm text-gray-500 mt-1">Every account's balance, ledger and money in / out (salesman cash shows here once deposited).</p>
         </div>
         <div className="flex items-center gap-3">
           <CityFilter selectedCity={selectedCity} onChange={setSelectedCity} />
