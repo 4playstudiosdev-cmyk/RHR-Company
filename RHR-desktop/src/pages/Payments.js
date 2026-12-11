@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { navCityFor } from '../utils/navCity';
 import { Wallet, ImageOff, ExternalLink, ArrowLeftRight } from 'lucide-react';
 import api, { getCurrentUser } from '../services/api';
@@ -103,7 +103,7 @@ export default function Payments() {
       <div className="flex justify-between items-start flex-wrap gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-navy">Payments</h1>
-          <p className="text-sm text-gray-500 mt-1">Review and approve salesman collections.</p>
+          <p className="text-sm text-gray-500 mt-1">Customer app payments — approve here and they move into Salesman Recovery, the customer ledger and the bank.</p>
         </div>
         <CityFilter selectedCity={selectedCity} onChange={setSelectedCity} />
       </div>
@@ -169,7 +169,7 @@ export default function Payments() {
                       <td className="px-6 py-3.5 font-semibold text-navy">
                         PKR {Number(dt.amount).toLocaleString()}
                       </td>
-                      <td className="px-6 py-3.5 text-gray-500 text-xs">{dt.reference_number || '—'}</td>
+                      <td className="px-6 py-3.5 text-gray-500 text-xs">{dt.reference_number && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(dt.reference_number) ? dt.reference_number : '—'}</td>
                       <td className="px-6 py-3.5 text-gray-500 whitespace-nowrap">
                         {dt.recovery_date || new Date(dt.created_at).toLocaleDateString('en-GB')}
                       </td>

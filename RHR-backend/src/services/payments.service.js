@@ -111,6 +111,25 @@ async function reviewPayment(id, companyId, adminId, { status, adminNote }) {
   // creditLedger, reference_type 'payment' instead of 'recovery' to
   // keep these distinguishable.
   if (status === 'approved') {
+    // An approved payment becomes a normal Salesman Recovery entry, so it counts
+    // everywhere a payment counts (customer ledger, bank / cash, Recovery Report,
+    // Dashboard, Daily Report) — not only as a lone ledger line.
+    const day = new Date(new Date(data.created_at || Date.now()).getTime() + 5 * 3600e3).toISOString().slice(0, 10);
+    const isBank = data.method === 'bank_transfer' && data.bank_account_id;
+    let recId = null;
+    try {
+      const [rec] = await pgrestPost('salesman_recoveries', {
+        company_id: data.company_id, customer_id: data.customer_id, salesman_id: data.salesman_id || null,
+        amount: Number(data.amount),
+        payment_type: isBank ? 'online' : 'cash', payment_method: isBank ? 'bank_transfer' : 'cash',
+        reference_number: isBank ? data.bank_account_id : null,
+        notes: ['Customer app payment', data.notes].filter(Boolean).join(' · '),
+        status: 'approved', approved_by: adminId, approved_at: new Date().toISOString(),
+        recovery_date: day, created_by: adminId,
+      });
+      recId = rec?.id || null;
+    } catch (e) { console.error('[reviewPayment] recovery entry failed, ledger only:', e.message); }
+
     const lastEntries = await pgrestGet('ledger_entries', {
       select: 'running_balance',
       customer_id: `eq.${data.customer_id}`,
@@ -118,16 +137,17 @@ async function reviewPayment(id, companyId, adminId, { status, adminNote }) {
       limit: '1',
     });
     const prevBalance = lastEntries?.[0]?.running_balance || 0;
-    const newBalance = prevBalance - Number(data.amount);
     await pgrestPost('ledger_entries', {
       company_id: data.company_id,
       customer_id: data.customer_id,
       entry_type: 'credit',
       amount: Number(data.amount),
-      running_balance: newBalance,
-      description: `Payment approved — ${data.method}`,
-      reference_type: 'payment',
+      running_balance: prevBalance - Number(data.amount),
+      description: `Payment approved — ${isBank ? 'bank transfer' : 'cash'} (customer app)`,
+      reference_type: recId ? 'recovery' : 'payment',
+      ...(recId ? { reference_id: recId } : {}),
       created_by: adminId,
+      created_at: `${day}T00:00:00.000Z`, // same date as the Salesman Recovery entry
     });
     await recalcCustomerLedger(data.customer_id);
   }

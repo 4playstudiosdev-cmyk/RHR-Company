@@ -1812,10 +1812,11 @@ router.post('/vendor-transfer', authenticate, isAdmin, async (req, res) => {
 router.get('/vendor-transfers', authenticate, isAdmin, async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
-    const baseSelect = 'id,company_id,salesman_id,customer_id,amount,reference_number,notes,recovery_date,created_at,salesmen(id,full_name),users!customer_id(id,full_name,phone,shop_name)';
+    const baseSelect = 'id,company_id,salesman_id,customer_id,amount,status,reference_number,notes,recovery_date,created_at,salesmen(id,full_name),users!customer_id(id,full_name,phone,shop_name)';
     const params = {
       select: baseSelect,
       payment_type: 'eq.vendor_transfer',
+      status: 'not.in.(deleted,rejected)',
       order: 'recovery_date.desc,created_at.desc',
     };
     if (companyId) params.company_id = `eq.${companyId}`;
