@@ -39,7 +39,7 @@ const personOf = (e) => {
 };
 const monthLabel = (ym) => new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+const todayISO = () => new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10); // Pakistan day
 // Defaults to the current calendar month (same range the old month-only
 // picker always started on), but as real from/to dates now — so the
 // native date picker opens on a day, like Reports.js's date filters,

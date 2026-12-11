@@ -2,6 +2,19 @@ const { success, error } = require('../utils/response');
 const { resolveCompanyId } = require('../utils/companyScope');
 const { pgrestGet, pgrestGetRaw, pgrestPost, pgrestPatch, pgrestDelete } = require('../utils/directQuery');
 
+// PostgREST returns at most 1000 rows per request — read every page.
+async function pageAll(path) {
+  const out = [];
+  for (let offset = 0; ; offset += 1000) {
+    const part = await pgrestGetRaw(`${path}&limit=1000&offset=${offset}`);
+    out.push(...(part || []));
+    if (!part || part.length < 1000) return out;
+  }
+}
+
+// Pakistan calendar day (UTC+5) — a UTC date is still yesterday before 5 AM
+const pkToday = () => new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
+
 const EXPENSE_CATEGORIES = [
   'Fuel', 'Vehicle Maintenance', 'Office Supplies', 'Utilities', 'Rent',
   'Salaries', 'Transport', 'Raw Material Purchase', 'Equipment', 'Vendor Payment', 'Other'
@@ -42,8 +55,8 @@ const getExpenses = async (req, res) => {
     // "By Person". Read the plain ids and attach every name here instead, so it
     // works with or without those keys.
     try {
-      const data = await pgrestGetRaw(
-        `expenses?select=id,company_id,category,amount,description,expense_date,method,bank_account_id,driver_id,vehicle_id,fuel_price_per_liter,fuel_liters,bags_delivered,salesman_id,manufacturing_worker_id,manufacturing_head_id,supplier_id,cash_amount,bank_amount,receipt_url,expense_account_id,employee_id,created_at&order=expense_date.desc${filterStr}`
+      const data = await pageAll(
+        `expenses?select=id,company_id,category,amount,description,expense_date,method,bank_account_id,driver_id,vehicle_id,fuel_price_per_liter,fuel_liters,bags_delivered,salesman_id,manufacturing_worker_id,manufacturing_head_id,supplier_id,cash_amount,bank_amount,receipt_url,expense_account_id,employee_id,created_at&order=expense_date.desc,id.desc${filterStr}`
       );
       const rows = data || [];
       const RELATIONS = [
@@ -194,7 +207,7 @@ const createExpense = async (req, res) => {
       category,
       amount:       Number(amount),
       description:  description || null,
-      expense_date: expense_date || new Date().toISOString().split('T')[0],
+      expense_date: expense_date || pkToday(),
       created_by:   req.user.id,
     };
 
@@ -459,13 +472,17 @@ const createAccountPayment = async (req, res) => {
     const { id } = req.params;
     const amount = Number(req.body?.amount || 0);
     if (!amount || amount <= 0) return error(res, 'Amount must be positive', 400);
-    const companyId = req.user.company_id;
+    // the payment belongs to the account's own city (an admin may be viewing another city)
+    const [acct] = await pgrestGet('expense_accounts', { select: 'id,company_id', id: `eq.${id}` }).catch(() => []);
+    if (!acct) return error(res, 'Account not found', 404);
+    if (req.user.role !== 'super_admin' && acct.company_id !== req.user.company_id) return error(res, 'Access denied', 403);
+    const companyId = acct.company_id;
     const [row] = await pgrestPost('expense_account_payments', {
       expense_account_id: id,
       company_id: companyId,
       amount,
       notes: req.body?.notes || null,
-      payment_date: req.body?.payment_date || new Date().toISOString().split('T')[0],
+      payment_date: req.body?.payment_date || pkToday(),
     });
     return success(res, row, 'Payment recorded', 201);
   } catch (err) {
