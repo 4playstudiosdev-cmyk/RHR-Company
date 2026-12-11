@@ -15,6 +15,9 @@ const { moveProductStock, pkToday } = require('./productStock.service');
 // heavily-discounted, cheap item can't price negative.
 const RATE_TIER_ADJUSTMENT = { manual: 0, discount: -10, premium: 10 };
 
+// Today in Pakistan (UTC+5) — the server clock is UTC.
+const pkDayNow = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+
 async function createOrder({ customerId, salesmanId, companyId, items, notes, deliveryAddress, createdByRole, createdById, orderDate }) {
   // Step 1: Validate all products exist and have enough stock. Routed
   // through the pgrestGet raw-https bypass (see utils/directQuery.js) —
@@ -162,7 +165,8 @@ async function createOrder({ customerId, salesmanId, companyId, items, notes, de
     total_amount:     totalAmount,
     notes,
     delivery_address: deliveryAddress,
-    ...(orderDate ? { order_date: orderDate } : {}),
+    // every order gets a date (Pakistan day) — the app doesn't always send one
+    order_date: orderDate || pkDayNow(),
   };
 
   // created_by_role/created_by_id are a phase61 addition — who actually
@@ -551,6 +555,9 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
           reference_type: 'order',
           reference_id: updated.id,
           created_by: null,
+          // One order = one date: the ledger line carries the ORDER date (what the
+          // Orders panel, Sales Report and Daily Report show), not the delivery moment.
+          created_at: `${updated.order_date || pkDayNow()}T00:00:00.000Z`,
         });
         await recalcCustomerLedger(updated.customer_id);
       }
@@ -568,7 +575,7 @@ async function updateOrderStatus(id, companyId, status, dispatchInfo = {}) {
         // Salesman Recovery entry + one ledger credit + office Cash in Hand
         // (services/cashOrders.service.js). Dated the delivery day.
         await require('./cashOrders.service').recordCashOrderReceipt(updated, {
-          date: new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10),
+          date: updated.order_date || pkDayNow(),
         });
       } catch (err) {
         console.error(`Cash-order receipt for delivered order ${id} failed:`, err.message);
