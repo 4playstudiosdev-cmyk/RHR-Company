@@ -7,7 +7,8 @@ import PageHeader from '../components/PageHeader';
 import Button from '../components/Button';
 import { loadLogoDataUrl, drawPdfHeader } from '../utils/pdfBranding';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+// Pakistan date (UTC+5) — toISOString alone is UTC and gives yesterday before 5 am
+const todayISO = () => new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
 const fmtPKR = (n) => `Rs ${Number(n || 0).toLocaleString()}`;
 
 const NAVY = [27, 39, 58];
@@ -167,8 +168,8 @@ export default function CashLedger({ onGlobalCompanyChange }) {
       <PageHeader
         icon={<BookOpen size={22} />}
         title="Cash Ledger"
-        subtitle="Cash recoveries and deposits for a selected date"
-        actions={
+        subtitle="Cash held by salesmen / drivers: collected and deposited on a selected date"
+        action={
           data && (
             <Button
               variant="outline"
